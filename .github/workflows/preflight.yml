@@ -1,0 +1,100 @@
+name: "점검: 시크릿·비공개 저장소 연결"
+
+# 시크릿이 들어 있는지(이름만)와 비공개 저장소를 읽고 쓸 수 있는지 확인한다. 값은 어디에도 찍지 않는다.
+# 수동 실행, 그리고 워크플로·도구를 바꾸는 PR 에서 돈다 (외부 fork PR 에는 시크릿이 없어 '없음'으로 나온다).
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - "tools/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 시크릿 있는지 확인 (이름만)
+        env:
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+          DASHBOARD_TOKEN: ${{ secrets.DASHBOARD_TOKEN }}
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          miss=0
+          for n in STATE_REPO_TOKEN ANTHROPIC_API_KEY TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID DASHBOARD_PASSWORD DASHBOARD_TOKEN; do
+            if [ -n "${!n}" ]; then echo "있음  $n"; else echo "없음  $n  (필수)"; miss=1; fi
+          done
+          for n in APCA_API_KEY_ID APCA_API_SECRET_KEY SEC_USER_AGENT; do
+            if [ -n "${!n}" ]; then echo "있음  $n"; else echo "없음  $n  (선택: 진단·과거 재현에만 씀)"; fi
+          done
+          if [ -n "$DASHBOARD_PASSWORD" ] && [ "${#DASHBOARD_PASSWORD}" -lt 12 ]; then echo "경고  DASHBOARD_PASSWORD 가 12자 미만"; fi
+          exit $miss
+
+      - name: 비공개 저장소 가져오기
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+          persist-credentials: false
+      - name: 엔진 코드 가져오기
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        run: bash .engine/tools/overlay.sh
+
+      - name: 덮은 뒤 비공개 저장소가 깨끗한지 (올라갈 변경 0건이어야 함)
+        run: |
+          n=$(git status --porcelain --untracked-files=all | wc -l)
+          echo "변경 $n건"
+          [ "$n" = "0" ]
+
+      - name: 필요한 자료 파일 있는지 (이름만)
+        run: |
+          rc=0
+          for f in firm/gate_rules.yaml firm/dashboard.yaml agents/registry.json ops/level4_paths.txt ledger/shadow_book.csv data/known_entry_errors.json; do
+            if [ -s "$f" ]; then echo "있음  $f"; else echo "없음  $f"; rc=1; fi
+          done
+          exit $rc
+
+      - name: 토큰 범위 확인 (비공개 저장소 하나만, 쓰기 가능)
+        env:
+          T: ${{ secrets.STATE_REPO_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          api() { curl -s -o "$2" -w '%{http_code}' -H "Authorization: Bearer $T" -H "Accept: application/vnd.github+json" "https://api.github.com/$1"; }
+          c=$(api "repos/$OWNER/ai-securities" /tmp/r.json)
+          push=$(jq -r '.permissions.push // false' /tmp/r.json)
+          echo "ai-securities: HTTP $c · 쓰기 $push"
+          # 이 토큰으로 보이는 저장소 수 — fine-grained 토큰이 저장소 하나로 한정됐으면 1
+          c3=$(api "user/repos?per_page=100&visibility=private" /tmp/u.json)
+          n=$(jq 'if type=="array" then length else 0 end' /tmp/u.json)
+          echo "이 토큰으로 보이는 비공개 저장소: ${n}개 (1개여야 함)"
+          rm -f /tmp/r.json /tmp/u.json
+          [ "$c" = "200" ] && [ "$push" = "true" ] && [ "$n" -le 1 ]
+
+      - name: 비공개 기록 가지에 쓰기 시험
+        env:
+          LOG_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/quiet-logs"
+          echo "preflight $(date -u +%FT%TZ)" > "$RUNNER_TEMP/quiet-logs/01.log"
+          bash .engine/tools/save_logs.sh | tee "$RUNNER_TEMP/save.txt"
+          grep -q "저장됨" "$RUNNER_TEMP/save.txt"
