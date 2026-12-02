@@ -1,0 +1,69 @@
+name: 건강검진 (실행 후 점검·자동 복구)
+
+# 일일 업무가 끝날 때마다 실행·데이터 소스·API 비용·섀도 장부를 점검한다 (scripts/health_check.py, 기준 docs/건강검진_기준.md).
+# 경고·장애면 텔레그램 경보. 장애면 마지막 정상 점검 이후 들어온 '코드' 커밋만 되돌린다 (장부·자료·문서는 안 건드림).
+# AI 호출 없음, 비용 $0. 예약 없음 (일일 업무 완료 이벤트로만 돈다).
+
+on:
+  workflow_run:
+    workflows: ["일일 업무 (분석·채점)"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
+  actions: read        # 실패한 단계 이름 읽기
+
+concurrency:
+  group: autoloop-revert   # 자동 머지 감시(autoloop-revert)와 동시에 되돌리지 않게 같은 줄에 세움
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+      - name: 비공개 저장소 기록 전체 받기 (가지 이름이 공개 로그에 찍히지 않게 조용히)
+        run: git fetch -q --unshallow origin main
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install pandas pyyaml
+
+      - name: 점검·기록·경보·(장애 시) 되돌리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: python3 scripts/health_check.py
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

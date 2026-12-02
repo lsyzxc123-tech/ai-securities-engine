@@ -1,0 +1,93 @@
+name: 부서 현황 조사
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+
+      - name: earnings-ai 가져오기 (읽기 전용)
+        id: get_earnings
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/earnings-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/earnings-ai
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: swing-lab 가져오기 (읽기 전용)
+        id: get_swing
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/swing-lab
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/swing-lab
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: chart-ai 가져오기 (읽기 전용)
+        id: get_chart
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/chart-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/chart-ai
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Python 준비
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install pandas openpyxl
+
+      - name: 현황 조사 실행
+        run: python scripts/inventory.py
+
+      - name: 보고서 저장
+        run: |
+          git config user.name "hq-bot"
+          git config user.email "hq-bot@users.noreply.github.com"
+          git add reports/
+          git commit -m "부서 현황 보고서 $(date -u +%F)" || echo "변경 없음"
+          git push
+
+      - name: 단계 실패 확인 (하나라도 실패하면 실행 전체를 '실패'로)
+        if: always()
+        env:
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: python3 scripts/check_steps.py
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

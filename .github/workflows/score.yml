@@ -1,0 +1,199 @@
+name: 일일 업무 (분석·채점)
+
+on:
+  schedule:
+    - cron: "47 23 * * 1-5"  # 평일 23:47 UTC (한국 다음날 08:47) — 예약이 몰리는 :00·:30 을 피함 (2026-11-24) · 예약 재등록 2026-11-26
+                             # chart-ai(22:33), swing-lab(~23:05) 결과 커밋 이후에 돌도록
+  workflow_dispatch:
+
+permissions:
+  contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
+  actions: read              # 대시보드의 실행 현황 집계용
+
+concurrency:
+  group: firm-ledger          # 일일 업무·개선 회의·진화 회의가 동시에 장부를 건드리지 않게
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"   # 파이썬 캐시 파일(__pycache__) 생성 안 함
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  guard:                      # 늦게 도착한 예약 실행이 같은 날 장부를 두 번 처리하지 않게 (scripts/daily_guard.py)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+      - name: 오늘 이미 돌았는지 확인 (예약 실행만 건너뜀, 수동 실행은 항상 실행)
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/daily_guard.py guard
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh
+
+  daily:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install -r requirements.txt
+
+      - name: earnings-ai 가져오기 (읽기 전용)
+        id: get_earnings
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/earnings-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/earnings-ai
+          persist-credentials: false
+
+      - name: swing-lab 가져오기 (읽기 전용)
+        id: get_swing
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/swing-lab
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/swing-lab
+          persist-credentials: false
+
+      - name: chart-ai 가져오기 (읽기 전용)
+        id: get_chart
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/chart-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/chart-ai
+          persist-credentials: false
+
+      - name: 부서 결과 변환 (earnings-ai·chart-ai·swing-lab → 공통 후보)
+        id: adapters
+        continue-on-error: true
+        run: python scripts/adapters.py
+
+      - name: 특징표 만들기
+        id: features
+        continue-on-error: true
+        run: python scripts/features.py
+
+      - name: 애널리스트 데스크 (경쟁 분석)
+        id: analysts
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python scripts/analysts.py
+
+      - name: 리스크·컴플라이언스 게이트 (섀도 — 주문 없음)
+        id: gate
+        continue-on-error: true
+        run: python scripts/gate.py
+
+      - name: 부서 추천 채점
+        run: python scripts/score.py
+
+      - name: 애널리스트별 추천 채점
+        run: python scripts/score.py --candidates desk/agents --out ledger/agent_scores.csv
+
+      - name: 무작위 선정 비교 (기록만 — 판정에 쓰지 않음)
+        continue-on-error: true
+        run: python scripts/random_baseline.py
+
+      - name: 변경 범위 검사 (허용된 파일 외 변경 시 중단)
+        run: |
+          bad=$(git -c core.quotepath=off status --porcelain --untracked-files=all \
+                | cut -c4- | grep -vE "^(desk/|ledger/)" | grep -v "__pycache__/" || true)
+          if [ -n "$bad" ]; then echo "허용되지 않은 변경:"; echo "$bad"; exit 1; fi
+
+      - name: 장부 저장
+        run: |
+          git config user.name "hq-bot"
+          git config user.email "hq-bot@users.noreply.github.com"
+          mkdir -p ledger desk
+          git add ledger/ desk/
+          git commit -m "일일 업무 $(date -u +%F)" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            echo "저장 실패 ($i/5) — GitHub 일시 오류일 수 있어 $((i*30))초 후 다시 시도"
+            sleep $((i*30))
+          done
+          echo "5번 모두 실패 — GitHub 장애 가능성. 다음 실행 때 원본에서 다시 계산됨"
+          exit 1
+
+      - name: 대시보드 만들기 (암호화)
+        env:
+          DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+          # '지금 갱신' 버튼용 토큰(DASHBOARD_TRIGGER_TOKEN)은 넘기지 않는다 — 공개 페이지에 토큰을 싣지 않기 위해 (2026-12-02)
+          GH_TOKEN: ${{ github.token }}
+          DEPT_READ_TOKEN: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+        run: python scripts/dashboard.py
+
+      - name: 대시보드 게시
+        env:
+          DASHBOARD_TOKEN: ${{ secrets.DASHBOARD_TOKEN }}
+        run: bash scripts/publish_dashboard.sh
+
+      - name: 텔레그램 아침 요약
+        id: notify_daily
+        if: always()
+        continue-on-error: true
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_TOKEN: ${{ github.token }}
+          DEPT_READ_TOKEN: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+        run: python scripts/notify.py daily
+
+      - name: 단계 실패 확인 (하나라도 실패하면 실행 전체를 '실패'로)
+        if: always()
+        env:
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: python3 scripts/check_steps.py
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

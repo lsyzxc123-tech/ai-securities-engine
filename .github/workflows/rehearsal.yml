@@ -1,0 +1,72 @@
+name: 과거 리허설
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
+
+concurrency:
+  group: firm-ledger
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install -r requirements.txt
+
+      - name: 과거 리허설 (게이트 적용 / 미적용 / SPY 비교)
+        run: python scripts/rehearsal.py
+
+      - name: 변경 범위 검사 (허용된 파일 외 변경 시 중단)
+        run: |
+          bad=$(git -c core.quotepath=off status --porcelain --untracked-files=all \
+                | cut -c4- | grep -vE "^(reports/|ledger/)" | grep -v "__pycache__/" || true)
+          if [ -n "$bad" ]; then echo "허용되지 않은 변경:"; echo "$bad"; exit 1; fi
+
+      - name: 결과 저장
+        run: |
+          git config user.name "hq-bot"
+          git config user.email "hq-bot@users.noreply.github.com"
+          mkdir -p reports ledger
+          git add reports/ ledger/
+          git commit -m "과거 리허설 $(date -u +%F)" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            echo "저장 실패 ($i/5) — $((i*30))초 후 다시 시도"
+            sleep $((i*30))
+          done
+          exit 1
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

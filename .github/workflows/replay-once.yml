@@ -1,0 +1,144 @@
+name: 과거 재현 (일회성)
+
+# 애널리스트 데스크 2026-07-01 ~ 2026-11-04 과거 재현. 정기 일정 없음 — 수동 실행만.
+# 기준: docs/과거재현_평가기준.md (2026-11-06 고정). 실전 파일(desk/, ledger/)은 쓰지 않는다.
+#   dryrun    : 잠금 전 자료 시험 (AI 없음·잠금 없음·저장 없음) — prepare 전에 먼저 실행
+#   prepare   : [0] 점검 → [1] 자료 묶음·조건 검사·제출 준비 → 잠금 저장 → [2] 배치 제출
+#   collect   : [2] 배치 결과 수거 (끝나지 않았으면 그냥 종료 — 나중에 다시 실행)
+#   score     : [3] 10일 채점 + 보고서 (2026-11-19 이후)
+#   score-h20 : [4] 20일 참고 추가 (2026-12-04 이후)
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "단계"
+        required: true
+        type: choice
+        options: [dryrun, prepare, collect, score, score-h20]
+
+permissions:
+  contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
+
+concurrency:
+  group: replay-once            # 실전 장부 파일을 쓰지 않으므로 일일 업무와 별도 그룹
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+      APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+      - name: 비공개 저장소 기록 전체 받기 (가지 이름이 공개 로그에 찍히지 않게 조용히)
+        run: git fetch -q --unshallow origin main
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install -r requirements.txt
+
+      - name: 저장 함수 준비
+        run: |
+          cat > /tmp/save.sh <<'EOS'
+          set -e
+          if ! grep -q '"id": "2026-07-01_2026-11-04"' ops/replay_registry.json 2>/dev/null; then
+            echo "잠금 기록 없음 — 저장하지 않음 (잠금 전 단계)"; exit 0
+          fi
+          git config user.name "hq-bot"
+          git config user.email "hq-bot@users.noreply.github.com"
+          bad=$(git -c core.quotepath=off status --porcelain --untracked-files=all \
+                | cut -c4- | grep -vE "^(replay/|ops/replay_registry\.json|reports/과거재현_)" | grep -v "__pycache__/" || true)
+          if [ -n "$bad" ]; then echo "허용되지 않은 변경:"; echo "$bad"; exit 1; fi
+          for p in replay ops/replay_registry.json reports; do if [ -e "$p" ]; then git add -A "$p"; fi; done
+          git commit -m "과거 재현: $1" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            echo "저장 실패 ($i/5) — $((i*20))초 후 다시 시도"; sleep $((i*20))
+          done
+          exit 1
+          EOS
+          chmod +x /tmp/save.sh
+
+      # ---------- dryrun ----------
+      - name: 자료 시험 (AI 없음·저장 없음)
+        if: inputs.step == 'dryrun'
+        run: python scripts/replay/run.py dryrun
+
+      # ---------- prepare ----------
+      # 순서: [0] 점검 → [1] 자료 묶음·누출 점검·prepare 조건 → 제출 준비 → 모두 통과하면 잠금 저장 → [2] 배치 제출
+      # 잠금 전 단계에서 실패하면 잠금도 저장도 하지 않는다 (save.sh 는 잠금 기록이 없으면 아무것도 커밋하지 않음)
+      - name: "[0] 점검 (학습 마감·기준 문서·사용 기록, 잠금 안 함)"
+        if: inputs.step == 'prepare'
+        run: python scripts/replay/run.py check
+
+      - name: "[1] 날짜별 자료 묶음 + 누출 점검 + prepare 조건 1~3"
+        if: inputs.step == 'prepare'
+        run: python scripts/replay/run.py snapshot
+
+      - name: "[1] 제출 준비 (요청 만들기·시험 호출 1건·최악 비용, 배치 안 냄)"
+        if: inputs.step == 'prepare'
+        run: python scripts/replay/run.py ready
+
+      - name: 1회 사용 잠금 (위 단계가 모두 통과했을 때만)
+        if: inputs.step == 'prepare'
+        run: python scripts/replay/run.py lock
+
+      - name: 잠금·자료 묶음 저장 (배치 제출 전에 커밋)
+        if: inputs.step == 'prepare'
+        run: /tmp/save.sh "잠금 + 자료 묶음"
+
+      - name: "[2] 판단 배치 제출"
+        if: inputs.step == 'prepare'
+        run: python scripts/replay/run.py submit
+
+      # ---------- collect / score ----------
+      - name: "[2] 배치 결과 수거"
+        if: inputs.step == 'collect'
+        run: python scripts/replay/run.py collect
+
+      - name: "[3]/[4] 채점"
+        if: inputs.step == 'score' || inputs.step == 'score-h20'
+        run: python scripts/replay/run.py ${{ inputs.step }}
+
+      - name: 결과 저장
+        if: always() && inputs.step != 'dryrun'
+        run: /tmp/save.sh "${{ inputs.step }} $(date -u +%F)"
+
+      - name: 실패 알림 (텔레그램)
+        if: failure()
+        continue-on-error: true
+        run: python scripts/notify.py failure "과거 재현 (${{ inputs.step }})" "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

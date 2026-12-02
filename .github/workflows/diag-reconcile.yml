@@ -1,0 +1,77 @@
+name: "진단: 장부 원본 시세 대조"
+
+# 일회성 진단 (정기 운영 아님). 읽기만 하고 장부를 바꾸지 않는다. AI 호출 없음.
+on:
+  workflow_dispatch:
+    inputs:
+      dates:
+        description: "대조할 날짜 (띄어쓰기로 구분, 비우면 장부의 모든 날)"
+        required: false
+        default: ""
+      base:
+        description: "기준일 (예: 2026-11-10) — 그날 종가 장부를 넘겨받고 그 뒤만 재계산. 비우면 처음부터"
+        required: false
+        default: ""
+      entry_source:
+        description: "매수가 출처 찾기 (예: 2026-01-05 AAA=10.5 BBB=20.25) — 비우면 건너뜀"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+      - name: 입력값 가리기 (종목·매수가가 공개 로그에 보이지 않게)
+        shell: bash
+        run: |
+          jq -r '(.inputs // {}) | .[] | strings' "$GITHUB_EVENT_PATH" | tr ' =' '\n\n' | while IFS= read -r v; do
+            if [ "${#v}" -gt 2 ]; then echo "::add-mask::$v"; fi
+          done
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install pandas pyyaml yfinance
+
+      - name: 장부 ↔ 원본 시세 대조
+        env:
+          DATES: ${{ inputs.dates }}
+          BASE: ${{ inputs.base }}
+        run: python scripts/diag_reconcile.py ${BASE:+--base=$BASE} $DATES
+
+      - name: 매수가 출처 찾기
+        if: inputs.entry_source != ''
+        env:
+          ARGS: ${{ inputs.entry_source }}
+        run: python scripts/diag_entry_source.py $ARGS
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh
