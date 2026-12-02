@@ -1,0 +1,124 @@
+name: 주간 개선 회의
+
+on:
+  schedule:
+    - cron: "0 2 * * 6"      # 토요일 02:00 UTC (미국 금요일 저녁) · 예약 재등록 2026-11-26
+  workflow_dispatch:
+
+permissions:
+  contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
+
+concurrency:
+  group: firm-ledger
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"   # 파이썬 캐시 파일(__pycache__) 생성 안 함
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  guard:                      # 늦게 도착한 예약 실행이 같은 주에 회의를 두 번 하지 않게 (scripts/weekly_guard.py, 2026-11-28)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+      - name: 이번 주 회의가 이미 있는지 확인 (예약 실행만 건너뜀, 수동 실행은 항상 실행)
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/weekly_guard.py reports/개선일지.md "주간 개선 회의"
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh
+
+  improve:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install -r requirements.txt
+
+      - name: 개선 회의
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python scripts/improve.py
+
+      - name: 변경 범위 검사 (허용된 파일 외 변경 시 중단)
+        run: |
+          bad=$(git -c core.quotepath=off status --porcelain --untracked-files=all \
+                | cut -c4- \
+                | grep -vE "^(firm/tunable\.yaml|firm/history\.json|reports/|ledger/)" | grep -v "__pycache__/" || true)
+          if [ -n "$bad" ]; then
+            echo "허용되지 않은 파일 변경 감지 — 저장 중단:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: 결과 저장
+        run: |
+          mv reports/issue_body.md "$RUNNER_TEMP/issue_body.md" 2>/dev/null || true
+          git config user.name "hq-bot"
+          git config user.email "hq-bot@users.noreply.github.com"
+          mkdir -p ledger
+          git add firm/tunable.yaml firm/history.json reports/ ledger/
+          git commit -m "주간 개선 회의 $(date -u +%F)" || exit 0
+          for i in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            echo "저장 실패 ($i/5) — GitHub 일시 오류일 수 있어 $((i*30))초 후 다시 시도"
+            sleep $((i*30))
+          done
+          echo "5번 모두 실패 — GitHub 장애 가능성. 다음 실행 때 원본에서 다시 계산됨"
+          exit 1
+
+      - name: 개선 제안 Issue 등록 (저장 성공 후에만)
+        env:
+          GH_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}   # 제안 내용은 비공개 저장소 Issue 로만
+          STATE_REPOSITORY: ${{ github.repository_owner }}/ai-securities
+        run: |
+          if [ -f "$RUNNER_TEMP/issue_body.md" ]; then
+            gh issue create --repo "$STATE_REPOSITORY" --title "개선 제안 $(date -u +%F)" --body-file "$RUNNER_TEMP/issue_body.md"
+          fi
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

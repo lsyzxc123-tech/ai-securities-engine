@@ -1,0 +1,100 @@
+name: 텔레그램 주간 요약
+
+on:
+  schedule:
+    - cron: "17 1 * * 6"     # 토요일 01:17 UTC (미국 금요일 장 마감·일일 업무 이후, 한국 토요일 10:17) · 예약 재등록 2026-11-26
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read              # 실행 실패 집계
+  pull-requests: read        # 승인 대기 PR
+  issues: read               # 승인 대기 제안(Issue)
+
+concurrency:
+  group: firm-ledger          # 일일 업무가 아직 돌고 있으면 끝난 뒤 실행
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  weekly-summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: 라이브러리 설치
+        run: pip install pandas pyyaml yfinance
+
+      - name: earnings-ai 가져오기 (읽기 전용)
+        id: get_earnings
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/earnings-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/earnings-ai
+          persist-credentials: false
+
+      - name: swing-lab 가져오기 (읽기 전용)
+        id: get_swing
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/swing-lab
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/swing-lab
+          persist-credentials: false
+
+      - name: chart-ai 가져오기 (읽기 전용)
+        id: get_chart
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/chart-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/chart-ai
+          persist-credentials: false
+
+      - name: 주간 요약 보내기
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_TOKEN: ${{ github.token }}
+          DEPT_READ_TOKEN: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          STATE_REPO_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
+          STATE_REPOSITORY: ${{ github.repository_owner }}/ai-securities
+        run: python scripts/weekly_summary.py
+
+      - name: 단계 실패 확인 (하나라도 실패하면 실행 전체를 '실패'로)
+        if: always()
+        env:
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: python3 scripts/check_steps.py
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

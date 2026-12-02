@@ -1,0 +1,52 @@
+name: 텔레그램 보고
+
+# 비공개 저장소 reports/텔레그램/ 에 새 보고가 올라오면 텔레그램으로 보낸다.
+# (공개 엔진 2026-12-02) 보고는 비공개 저장소에 올라와 여기서는 push 를 받을 수 없다 → 매시 23분에 새 파일이 있는지 확인한다.
+# 수동 실행은 가장 최근 보고 1개를 다시 보낸다.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-report
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+      - name: 비공개 저장소 기록 전체 받기 (가지 이름이 공개 로그에 찍히지 않게 조용히)
+        run: git fetch -q --unshallow origin main
+      - name: 보고 보내기
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EVENT: ${{ github.event_name }}
+        run: bash .engine/tools/telegram_poll.sh
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh

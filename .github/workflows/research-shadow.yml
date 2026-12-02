@@ -1,0 +1,75 @@
+name: 연구 섀도 기록
+
+# 자동 개발 루프 — 연구원 합격안 중 텔레그램 승인으로 섀도 등록된 것(research/shadow.json, status=active)의 매일 기록.
+# 섀도는 비중 0: 실전 티켓·장부에 반영되지 않는다. 등록된 섀도가 없으면 바로 끝남.
+
+on:
+  workflow_run:
+    workflows: ["일일 업무 (분석·채점)"]
+    types: [completed]
+
+permissions:
+  contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
+
+concurrency:
+  group: research-shadow
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+defaults:
+  run:
+    shell: bash .engine/tools/quiet.sh {0}   # 단계 출력은 공개 로그에 찍지 않는다 (tools/quiet.sh)
+
+jobs:
+  shadow:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 비공개 저장소 가져오기 (장부·규칙·프롬프트 — 루트)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/ai-securities
+          token: ${{ secrets.STATE_REPO_TOKEN }}
+          ref: main
+      - name: 엔진 코드 가져오기 (이 저장소)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          path: .engine
+          persist-credentials: false
+      - name: 코드 덮기
+        shell: bash
+        run: bash .engine/tools/overlay.sh
+
+      - name: 등록된 섀도 확인
+        id: any
+        run: |
+          n=$(python3 -c "import json;print(sum(1 for s in json.load(open('research/shadow.json')) if s.get('status')=='active'))")
+          echo "n=$n" >> "$GITHUB_OUTPUT"; echo "섀도 $n개"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        if: steps.any.outputs.n != '0'
+        with:
+          python-version: "3.12"
+
+      - name: chart-ai 가져오기 (읽기 전용)
+        if: steps.any.outputs.n != '0'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: ${{ github.repository_owner }}/chart-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/chart-ai
+          persist-credentials: false
+
+      - name: 섀도 매일 기록
+        if: steps.any.outputs.n != '0'
+        run: |
+          pip install -r requirements.txt
+          if [ -f depts/chart-ai/requirements.txt ]; then pip install -r depts/chart-ai/requirements.txt; fi
+          python3 scripts/autoloop/research.py shadow-daily
+      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
+        if: always()
+        shell: bash
+        run: bash .engine/tools/save_logs.sh
