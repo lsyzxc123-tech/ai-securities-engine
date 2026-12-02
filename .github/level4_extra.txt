@@ -1,0 +1,7 @@
+# 공개 엔진 전용 4단계 경로 (2026-12-02). 비공개 저장소 ops/level4_paths.txt 뒤에 덧붙여 검사한다 (pr-tests.yml auto-merge-ok).
+# 이 저장소에서 보안을 맡는 파일: 로그 가리기·비공개 저장소 덮기·기록 저장.
+file ^tools/                                 # ③ 보안: 공개 로그 가리기(quiet.sh)·코드 덮기·비공개 기록 저장
+file ^\.github/level4_extra\.txt$            # 이 목록 자신
+file ^\.github/workflows/                    # ③ 보안: 공개 저장소의 워크플로는 전부 사용자 승인 뒤 머지
+file ^(CLAUDE|README)\.md$                   # 공개 저장소 안내·규칙
+file ^\.gitignore$                           # 비공개 자료가 실수로 올라오지 않게 막는 목록
