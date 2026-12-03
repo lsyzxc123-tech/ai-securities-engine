@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import engine_params as EP
 import random_baseline as RB
 import score as S
 from replay import check
@@ -21,7 +22,6 @@ from replay.common import (CUTOFFS, MAX_INVALID_DAYS, OUT, REPORT, SNAP, STATE, 
 AGENT_OUT = OUT / "agents"
 DESK_OUT = OUT / "candidates"
 BLOCK, REPS, SEED = 10, 10_000, 0
-MIN_PICKS = 60
 LIVE_FEAT = Path("desk/features")
 LIVE_AGENTS = Path("desk/agents")
 LIVE_DESK = Path("desk/candidates")
@@ -41,7 +41,7 @@ def block_bootstrap(x: np.ndarray, block: int = BLOCK, reps: int = REPS, seed: i
 
 
 def verdict(n: int, pct_vs_random: float, lo: float, hi: float) -> str:
-    if n < MIN_PICKS:
+    if n < EP.param("replay_min_picks"):
         return "표본 부족"
     if pct_vs_random >= 95 and lo > 0:
         return "무작위보다 낫다는 근거 있음"

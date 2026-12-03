@@ -12,6 +12,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 os.chdir(tempfile.mkdtemp(prefix="rb-"))
+Path("firm").mkdir()
+Path("firm/engine_params.yaml").write_text("random_baseline_min_picks: 40\n", encoding="utf-8")   # 가짜 기준 (1건 < 40 < 75)
 import random_baseline as RB  # noqa: E402
 
 fails = []

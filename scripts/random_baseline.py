@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import engine_params as EP
 import score as S
 
 AGENT_DIR = Path("desk/agents")
@@ -21,7 +22,6 @@ FEAT_DIR = Path("desk/features")
 OUT = Path("ledger/random_baseline.csv")
 HORIZONS = [5, 10, 20]
 DRAWS = 1000
-MIN_PICKS = 60
 
 
 def read_dir(files: list[Path]) -> pd.DataFrame:
@@ -72,7 +72,7 @@ def compare(picks: pd.DataFrame, pool_ex: pd.DataFrame, h: int) -> dict:
             "rand_p05": round(float(np.percentile(rand, 5)), 3),
             "rand_p95": round(float(np.percentile(rand, 95)), 3),
             "ai_pct_vs_random": round(float(np.mean(rand < m)) * 100, 1),
-            "status": "기록" if n >= MIN_PICKS else "표본 부족"}
+            "status": "기록" if n >= EP.param("random_baseline_min_picks") else "표본 부족"}
 
 
 def main() -> None:
