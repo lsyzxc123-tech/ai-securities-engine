@@ -866,6 +866,12 @@ def _():
     assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
 
 
+@case("R-021-1 점수 순서 비교 시험 묶음 (tests/research_score_order_test.py — 가짜 장부, 인터넷·AI 없음)")
+def _():
+    p = subprocess.run([sys.executable, str(REPO / "tests/research_score_order_test.py")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
+
+
 ok = all(r[1] for r in results)
 for name, good, msg in results:
     print(("✅ " if good else "❌ ") + name + (f" — {msg}" if msg else ""))
