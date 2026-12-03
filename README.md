@@ -15,3 +15,8 @@
 4. 단계 출력은 공개 로그에 찍지 않는다 (`tools/quiet.sh`). 출력은 비공개 저장소의 `actions-logs` 가지에 모은다.
 
 외부 기여는 받지 않는다.
+
+## 비공개 저장소 PR 시험 (`core-pr-tests.yml`)
+
+비공개 저장소 Actions 가 멈춘 동안, 비공개 저장소 PR 의 필수 시험을 여기서 20분마다 돌리고 결과를 그 PR 커밋 상태(`engine/smoke`·`engine/auto-merge-ok`·`engine/gate-report`)로 남긴다.
+PR 이벤트로 돌지 않고, 저장소 주인이 같은 저장소 가지로 연 PR 만 시험한다. 코드·시험 목록·판정 코드는 이 저장소 main 것만 쓴다.

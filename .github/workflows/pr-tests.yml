@@ -72,6 +72,9 @@ jobs:
       - name: Actions 사용 시간 감시 시험 (tests/actions_usage_watch_test.py)
         run: python tests/actions_usage_watch_test.py
 
+      - name: 비공개 저장소 PR 시험 도우미 시험 (tests/core_pr_test.py)
+        run: python tests/core_pr_test.py
+
       - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
         if: always()
         shell: bash
