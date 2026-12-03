@@ -42,6 +42,38 @@ def case(name):
     return deco
 
 
+@case("일일 업무 가드: 오늘 성공 실행이 있어도 자산 줄이 기대 거래일보다 이르면 예약 실행을 건너뛰지 않음 — 11-26·11-28 실행 재현 (daily_guard.should_skip)")
+def _():
+    import daily_guard as DG
+    ET = ZoneInfo("America/New_York")
+    ok_run = [{"id": 1, "created_at": "2026-11-28T01:14:00Z", "status": "completed", "conclusion": "success", "event": "workflow_dispatch"}]
+    # 11-28 재현: 10:14 KST 수동 성공(하루 전 시세) + 자산 줄 11-25, 기대 거래일 11-27 → 14:00 예약은 다시 돈다
+    skip, why = DG.should_skip(ok_run, "2026-11-28", 2, "schedule", eq_last="2026-11-25", expected="2026-11-27")
+    assert not skip and "다시 실행" in why, why
+    # 예전 규칙이었다면 건너뛰었음 (자산 줄 정보 없이 부르면 예전과 같음)
+    assert DG.should_skip(ok_run, "2026-11-28", 2, "schedule")[0]
+    # 11-26 재현: 수동 성공 + 자산 줄 11-24, 기대 11-25 → 다시 돈다
+    run26 = [{**ok_run[0], "created_at": "2026-11-26T01:00:00Z"}]
+    assert not DG.should_skip(run26, "2026-11-26", 2, "schedule", eq_last="2026-11-24", expected="2026-11-25")[0]
+    # 정상일: 자산 줄이 기대 거래일까지 있으면 늦은 예약은 건너뜀 (중복 0) · 휴장일 다음 날(기대 11-25)도 건너뜀
+    assert DG.should_skip(ok_run, "2026-11-28", 2, "schedule", eq_last="2026-11-27", expected="2026-11-27")[0]
+    assert DG.should_skip(run26, "2026-11-27", 2, "schedule", eq_last="2026-11-25", expected="2026-11-25")[0] is False   # 다른 날(11-26) 실행은 안 셈
+    run27 = [{**ok_run[0], "created_at": "2026-11-27T01:00:00Z"}]
+    assert DG.should_skip(run27, "2026-11-27", 2, "schedule", eq_last="2026-11-25", expected="2026-11-25")[0]
+    # 수동 실행은 항상 실행, 성공 실행이 없으면 실행 (예전과 같음)
+    assert not DG.should_skip(ok_run, "2026-11-28", 2, "workflow_dispatch", eq_last="2026-11-27", expected="2026-11-27")[0]
+    assert not DG.should_skip([{**ok_run[0], "conclusion": "failure"}], "2026-11-28", 2, "schedule", eq_last="2026-11-27", expected="2026-11-27")[0]
+    # equity_status: 자산 파일 마지막 날짜 + 달력 기대 거래일 (11-28 08:47 KST = 미국 11-27 18:47, 반일장 뒤)
+    p = Path("ledger/shadow_equity_guard_test.csv")
+    p.write_text("date,equity\n2026-11-24,100.0\n2026-11-25,101.0\n", encoding="utf-8")
+    assert DG.equity_status(p, datetime(2026, 11, 27, 18, 47, tzinfo=ET)) == ("2026-11-25", "2026-11-27")
+    assert DG.equity_status(p, datetime(2026, 11, 26, 18, 47, tzinfo=ET)) == ("2026-11-25", "2026-11-25")   # 휴장일
+    assert DG.equity_status(Path("ledger/없는파일.csv"), datetime(2026, 11, 27, 18, 47, tzinfo=ET))[0] is None
+    p.unlink()
+    # 예약 시각 08:47 KST 는 미국 동부 18:47 (마감 뒤) — 이 실행이 그 전날 봉을 기대하는 것이 맞는지
+    assert DG.SCHEDULE_KST == "08:47"
+
+
 @case("단계 실패 확인 (check_steps)")
 def _():
     f = REPO / "scripts/check_steps.py"
@@ -229,7 +261,7 @@ def _():
     orig_check = FR.check
     tickets = pd.DataFrame({"ticker": ["AAA", "BBB"], "composite": [0.9, 0.8], "depts": ["analyst-desk", "analyst-desk"]})
     files = [G.LOG, G.BOOK, G.EQUITY, G.STATE, FR.STATUS]
-    seed = {G.BOOK: ",".join(G.BOOK_COLS) + "\n", G.EQUITY: "date,equity\n2026-11-24,95262.06\n"}
+    seed = {G.BOOK: ",".join(G.BOOK_COLS) + "\n", G.EQUITY: "date,equity\n2026-11-24,100000.0\n"}
 
     def reset():
         for f in files + [G.TICKETS / "2026-11-27.csv"]:
@@ -422,14 +454,14 @@ def _():
     bar = lambda o, h, l, c: {"Open": o, "High": h, "Low": l, "Close": c, "Volume": 1}
     df = lambda rows, i=idx: pd.DataFrame(rows, index=i[:len(rows)])
     px = {"SPY": df([bar(1, 1, 1, 1)] * 3),
-          "BAD": df([bar(53.33, 53.5, 51, 52), bar(53.07, 53.07, 50.11, 50.19), bar(50, 51, 49, 50.5)]),   # 전날 시가로 매수 (알려진 오류 거래와 같은 꼴)
+          "BAD": df([bar(40, 40.2, 38.5, 39), bar(39.85, 39.85, 37.6, 37.7), bar(37.5, 38.2, 36.8, 37.9)]),   # 전날 시가로 매수 (가짜 값, 오류 거래와 같은 꼴)
           "OFF": df([bar(10, 10, 10, 10), bar(100, 104, 96, 101), bar(101, 102, 100, 101.5)]),            # 범위 안이지만 시가와 2% 차이
           "OK": df([bar(10, 10, 10, 10), bar(20, 21, 19, 20.5), bar(20.5, 21, 20, 20.7)]),
           "STALE": df([bar(10, 10, 10, 10), bar(30, 31, 29, 30), bar(30, 31, 29, 30)]),                   # 종가가 전날과 같음
           "GAP": df([bar(10, 10, 10, 10), bar(40, 41, 39, 40)])}                                         # 최신일(11-06) 봉 없음
     row = lambda t, e, st="open", xd=None, x=None: {c: None for c in G.BOOK_COLS} | {
         "id": t, "ticker": t, "status": st, "entry_date": "2026-11-05", "entry": e, "exit_date": xd, "exit": x, "exit_reason": "손절"}
-    book = pd.DataFrame([row("BAD", 53.33, "closed", "2026-11-05", 50.5426), row("OFF", 102.0), row("OK", 20.0),
+    book = pd.DataFrame([row("BAD", 40.0, "closed", "2026-11-05", 38.0), row("OFF", 102.0), row("OK", 20.0),
                          row("STALE", 30.0), row("GAP", 40.0)], columns=G.BOOK_COLS).astype(object)
     got = {(x["ticker"], x["kind"]) for x in I.check(book, px, rules)}
     want = {("BAD", "진입가가 그날 범위 밖"), ("OFF", "진입가 ≠ 그날 시가 (0.5% 초과)"),
@@ -755,23 +787,23 @@ def _():
     import gate as G
     p = Path("ledger/shadow_equity_freeze_test.csv")
     # 이미 기록된 장부 (당시 값)
-    p.write_text("date,equity\n2026-11-11,102075.48\n2026-11-12,101740.74\n", encoding="utf-8")
+    p.write_text("date,equity\n2026-11-11,100100.0\n2026-11-12,100050.0\n", encoding="utf-8")
     raw = p.read_bytes()
     # 다음 실행: 배당 조정으로 지난 날짜가 낮게 다시 계산됨 + 새 날짜 1개
-    recalced = pd.DataFrame({"date": ["2026-11-11", "2026-11-12", "2026-11-13"], "equity": [101897.57, 101563.86, 101327.89]})
+    recalced = pd.DataFrame({"date": ["2026-11-11", "2026-11-12", "2026-11-13"], "equity": [100090.0, 100040.0, 100020.0]})
     got = G.freeze_equity(recalced, p)
     assert list(got["date"]) == ["2026-11-11", "2026-11-12", "2026-11-13"], got
-    assert list(got["equity"]) == [102075.48, 101740.74, 101327.89], got     # 지난 두 줄은 당시 값, 새 줄만 덧붙임
+    assert list(got["equity"]) == [100100.0, 100050.0, 100020.0], got     # 지난 두 줄은 당시 값, 새 줄만 덧붙임
     assert p.read_bytes() == raw, "freeze_equity 가 파일을 직접 바꿈"         # 저장은 main 이 한다
     # 같은 날 재실행 (새 날짜 없음, 값만 다름) → 기존 그대로
     same = pd.DataFrame({"date": ["2026-11-11", "2026-11-12"], "equity": [1.0, 2.0]})
-    assert list(G.freeze_equity(same, p)["equity"]) == [102075.48, 101740.74]
+    assert list(G.freeze_equity(same, p)["equity"]) == [100100.0, 100050.0]
     # 파일이 없으면 새 계산 그대로 (첫 실행)
     assert G.freeze_equity(recalced, Path("ledger/없는파일.csv")).equals(recalced)
     # 킬스위치·성적 계산은 고정된 줄로 한다
-    ks = G.kill_switch(got, {"account_usd": 100000, "risk": {"daily_loss_halt_pct": 2.0, "weekly_loss_halt_pct": 4.0,
-                                                               "max_drawdown_halt_pct": 10.0, "halt_reset_date": None}})
-    assert ks["equity"] == 101327.89, ks
+    ks = G.kill_switch(got, {"account_usd": 100000, "risk": {"daily_loss_halt_pct": 3.0, "weekly_loss_halt_pct": 6.0,
+                                                               "max_drawdown_halt_pct": 15.0, "halt_reset_date": None}})
+    assert ks["equity"] == 100020.0, ks
     p.unlink()
 
 
@@ -831,6 +863,12 @@ def _():
 @case("R-020-1 표본 충분성 표 시험 묶음 (tests/research_sufficiency_test.py — 손 계산 값 대조, 인터넷·AI 없음)")
 def _():
     p = subprocess.run([sys.executable, str(REPO / "tests/research_sufficiency_test.py")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
+
+
+@case("R-021-1 점수 순서 비교 시험 묶음 (tests/research_score_order_test.py — 가짜 장부, 인터넷·AI 없음)")
+def _():
+    p = subprocess.run([sys.executable, str(REPO / "tests/research_score_order_test.py")], capture_output=True, text=True)
     assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
 
 
