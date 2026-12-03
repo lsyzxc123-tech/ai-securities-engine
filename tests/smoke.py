@@ -229,7 +229,7 @@ def _():
     orig_check = FR.check
     tickets = pd.DataFrame({"ticker": ["AAA", "BBB"], "composite": [0.9, 0.8], "depts": ["analyst-desk", "analyst-desk"]})
     files = [G.LOG, G.BOOK, G.EQUITY, G.STATE, FR.STATUS]
-    seed = {G.BOOK: ",".join(G.BOOK_COLS) + "\n", G.EQUITY: "date,equity\n2026-11-24,95262.06\n"}
+    seed = {G.BOOK: ",".join(G.BOOK_COLS) + "\n", G.EQUITY: "date,equity\n2026-11-24,100000.0\n"}
 
     def reset():
         for f in files + [G.TICKETS / "2026-11-27.csv"]:
@@ -755,23 +755,23 @@ def _():
     import gate as G
     p = Path("ledger/shadow_equity_freeze_test.csv")
     # 이미 기록된 장부 (당시 값)
-    p.write_text("date,equity\n2026-11-11,102075.48\n2026-11-12,101740.74\n", encoding="utf-8")
+    p.write_text("date,equity\n2026-11-11,100100.0\n2026-11-12,100050.0\n", encoding="utf-8")
     raw = p.read_bytes()
     # 다음 실행: 배당 조정으로 지난 날짜가 낮게 다시 계산됨 + 새 날짜 1개
-    recalced = pd.DataFrame({"date": ["2026-11-11", "2026-11-12", "2026-11-13"], "equity": [101897.57, 101563.86, 101327.89]})
+    recalced = pd.DataFrame({"date": ["2026-11-11", "2026-11-12", "2026-11-13"], "equity": [100090.0, 100040.0, 100020.0]})
     got = G.freeze_equity(recalced, p)
     assert list(got["date"]) == ["2026-11-11", "2026-11-12", "2026-11-13"], got
-    assert list(got["equity"]) == [102075.48, 101740.74, 101327.89], got     # 지난 두 줄은 당시 값, 새 줄만 덧붙임
+    assert list(got["equity"]) == [100100.0, 100050.0, 100020.0], got     # 지난 두 줄은 당시 값, 새 줄만 덧붙임
     assert p.read_bytes() == raw, "freeze_equity 가 파일을 직접 바꿈"         # 저장은 main 이 한다
     # 같은 날 재실행 (새 날짜 없음, 값만 다름) → 기존 그대로
     same = pd.DataFrame({"date": ["2026-11-11", "2026-11-12"], "equity": [1.0, 2.0]})
-    assert list(G.freeze_equity(same, p)["equity"]) == [102075.48, 101740.74]
+    assert list(G.freeze_equity(same, p)["equity"]) == [100100.0, 100050.0]
     # 파일이 없으면 새 계산 그대로 (첫 실행)
     assert G.freeze_equity(recalced, Path("ledger/없는파일.csv")).equals(recalced)
     # 킬스위치·성적 계산은 고정된 줄로 한다
-    ks = G.kill_switch(got, {"account_usd": 100000, "risk": {"daily_loss_halt_pct": 2.0, "weekly_loss_halt_pct": 4.0,
-                                                               "max_drawdown_halt_pct": 10.0, "halt_reset_date": None}})
-    assert ks["equity"] == 101327.89, ks
+    ks = G.kill_switch(got, {"account_usd": 100000, "risk": {"daily_loss_halt_pct": 3.0, "weekly_loss_halt_pct": 6.0,
+                                                               "max_drawdown_halt_pct": 15.0, "halt_reset_date": None}})
+    assert ks["equity"] == 100020.0, ks
     p.unlink()
 
 
