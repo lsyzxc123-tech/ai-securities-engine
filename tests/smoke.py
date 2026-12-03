@@ -454,14 +454,14 @@ def _():
     bar = lambda o, h, l, c: {"Open": o, "High": h, "Low": l, "Close": c, "Volume": 1}
     df = lambda rows, i=idx: pd.DataFrame(rows, index=i[:len(rows)])
     px = {"SPY": df([bar(1, 1, 1, 1)] * 3),
-          "BAD": df([bar(53.33, 53.5, 51, 52), bar(53.07, 53.07, 50.11, 50.19), bar(50, 51, 49, 50.5)]),   # 전날 시가로 매수 (알려진 오류 거래와 같은 꼴)
+          "BAD": df([bar(40, 40.2, 38.5, 39), bar(39.85, 39.85, 37.6, 37.7), bar(37.5, 38.2, 36.8, 37.9)]),   # 전날 시가로 매수 (가짜 값, 오류 거래와 같은 꼴)
           "OFF": df([bar(10, 10, 10, 10), bar(100, 104, 96, 101), bar(101, 102, 100, 101.5)]),            # 범위 안이지만 시가와 2% 차이
           "OK": df([bar(10, 10, 10, 10), bar(20, 21, 19, 20.5), bar(20.5, 21, 20, 20.7)]),
           "STALE": df([bar(10, 10, 10, 10), bar(30, 31, 29, 30), bar(30, 31, 29, 30)]),                   # 종가가 전날과 같음
           "GAP": df([bar(10, 10, 10, 10), bar(40, 41, 39, 40)])}                                         # 최신일(11-06) 봉 없음
     row = lambda t, e, st="open", xd=None, x=None: {c: None for c in G.BOOK_COLS} | {
         "id": t, "ticker": t, "status": st, "entry_date": "2026-11-05", "entry": e, "exit_date": xd, "exit": x, "exit_reason": "손절"}
-    book = pd.DataFrame([row("BAD", 53.33, "closed", "2026-11-05", 50.5426), row("OFF", 102.0), row("OK", 20.0),
+    book = pd.DataFrame([row("BAD", 40.0, "closed", "2026-11-05", 38.0), row("OFF", 102.0), row("OK", 20.0),
                          row("STALE", 30.0), row("GAP", 40.0)], columns=G.BOOK_COLS).astype(object)
     got = {(x["ticker"], x["kind"]) for x in I.check(book, px, rules)}
     want = {("BAD", "진입가가 그날 범위 밖"), ("OFF", "진입가 ≠ 그날 시가 (0.5% 초과)"),
