@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
+    inputs:
+      via:
+        description: "외부 예약 서비스가 부를 때만 external. 손으로 돌릴 땐 비운다"
+        required: false
 
 permissions:
   contents: read
@@ -44,7 +48,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.via == 'external' && 'schedule' || github.event_name }}   # 외부 호출은 예약처럼 새 보고만 보냄
         run: bash .engine/tools/telegram_poll.sh
       - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
         if: always()
