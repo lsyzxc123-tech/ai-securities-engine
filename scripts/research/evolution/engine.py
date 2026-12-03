@@ -9,18 +9,26 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import engine_params as EP  # noqa: E402
+
+
+def stop_atr() -> float:
+    """1R = 손절 ATR 배수 × ATR. 값은 비공개 firm/gate_rules.yaml (못 읽으면 실행을 멈춤)."""
+    return float(EP.rule("risk", "stop_atr"))
+
 
 # ── 기준 문서 2~4절 (바꾸려면 새 보완 문서 + 사용자 승인) ──
 CUTOFF = "2026-07-01"          # 애널리스트 모델 학습 마감 다음 달 1일 (firm/model_cutoffs.yaml)
 H = 10                         # 주 보유 기간 (거래일)
 COST = 0.20                    # 왕복 비용 %p (slippage_bps 10 × 2)
-STOP_ATR = 1.5                 # 1R = 1.5 × ATR
 N_ALL, M_ALL = 60, 20          # 애널리스트 전체 최소 추천 수·신호일 수
 N_REG, M_REG = 30, 10          # 국면 하나
 N_CELL, M_CELL = 20, 8         # 분열 칸
@@ -97,7 +105,7 @@ def build_records(data: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
                       "regime": reg.get(r.date, REG_NA), "atr_pct": atr, "ex": ex, "ret": ret})
     picks = pd.DataFrame(picks, columns=["date", "dept", "ticker", "score", "sector", "regime", "atr_pct", "ex", "ret"])
     picks["ex_net"] = picks["ex"] - COST
-    picks["R"] = picks["ex_net"] / (STOP_ATR * picks["atr_pct"])
+    picks["R"] = picks["ex_net"] / (stop_atr() * picks["atr_pct"])
     picks["hit"] = (picks["ex_net"] > 0).astype(float).where(picks["ex"].notna())
 
     # 관망: 그날 특징표에 있었는데 안 고른 종목 중 공식 채점이 있는 것. 애널리스트는 첫 등장일부터 활동, 누락일은 제외.

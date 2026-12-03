@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yaml
 
+import engine_params as EP   # 비공개 평가 기준 숫자 (못 읽으면 실행을 멈춤)
 import market_calendar as MC   # 휴장일·반일장 달력 (2026-11-29, firm/market_calendar.yaml)
 
 RULES = Path("firm/gate_rules.yaml")
@@ -410,7 +411,7 @@ def kill_switch(eq: pd.DataFrame, rules: dict) -> dict:
     return st
 
 
-CAGR_MIN_DAYS = 60  # 이보다 짧으면 CAGR은 '참고(기간 짧음)'로 표시 — 며칠 성적을 1년으로 늘린 값이라 크게 흔들림
+# CAGR 을 '참고(기간 짧음)' 으로 표시하는 기준 일수는 비공개 firm/engine_params.yaml (며칠 성적을 1년으로 늘린 값이라 크게 흔들림)
 
 
 def perf_stats(values, base: float) -> dict:
@@ -604,7 +605,7 @@ def main() -> None:
             spy_perf = perf_stats(sp.values, base)
     acct_ret = round((ks.get("equity", rules["account_usd"]) / rules["account_usd"] - 1) * 100, 2)
     acct_perf = perf_stats(eq["equity"].values if not eq.empty and start_date else [], rules["account_usd"])
-    perf = {"days": acct_perf["days"], "cagr_short": acct_perf["days"] < CAGR_MIN_DAYS, "cagr_min_days": CAGR_MIN_DAYS,
+    perf = {"days": acct_perf["days"], "cagr_short": acct_perf["days"] < EP.param("cagr_min_days"), "cagr_min_days": EP.param("cagr_min_days"),
             "account": acct_perf, "spy": spy_perf, "trades": trade_stats(book)}
     STATE.write_text(json.dumps({"updated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                  "start_date": start_date, "account_ret_pct": acct_ret, "spy_ret_pct": spy_ret,

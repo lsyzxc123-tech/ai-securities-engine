@@ -75,6 +75,9 @@ jobs:
       - name: 비공개 저장소 PR 시험 도우미 시험 (tests/core_pr_test.py)
         run: python tests/core_pr_test.py
 
+      - name: 비공개 값 읽기 시험 (tests/engine_params_test.py)
+        run: python tests/engine_params_test.py
+
       # 아래 6개는 그동안 CI 에서 돌지 않던 시험 (로컬 통과 확인 뒤 추가, 2026-12-03). 인터넷·AI 호출 없음.
       # tests/replay_test.py 는 1건이 깨져 있어 고친 뒤 넣는다 (지금 넣으면 smoke 가 실패함).
       - name: 애널리스트 섀도 시험 (tests/analyst_shadow_test.py)

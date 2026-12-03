@@ -88,7 +88,7 @@ def overfit_rows(root: Path, picks: pd.DataFrame, index: list[dict]) -> list[dic
             mine = mine.merge(picks[["date", "ticker", "ex", "ret", "atr_pct"]].drop_duplicates(["date", "ticker"]),
                               on=["date", "ticker"], how="left")
             mine["ex_net"] = mine["ex"] - E.COST
-            mine["R"] = mine["ex_net"] / (E.STOP_ATR * mine["atr_pct"])
+            mine["R"] = mine["ex_net"] / (E.stop_atr() * mine["atr_pct"])
             mine["hit"] = (mine["ex_net"] > 0).astype(float).where(mine["ex"].notna())
             flag = E.overfit_flag(base, E.summarize(mine), par_after)
         out.append({"id": m["id"], "base_R": base["mean_R"], "base_n": base["n"], "flag": flag})
