@@ -42,6 +42,38 @@ def case(name):
     return deco
 
 
+@case("일일 업무 가드: 오늘 성공 실행이 있어도 자산 줄이 기대 거래일보다 이르면 예약 실행을 건너뛰지 않음 — 11-26·11-28 실행 재현 (daily_guard.should_skip)")
+def _():
+    import daily_guard as DG
+    ET = ZoneInfo("America/New_York")
+    ok_run = [{"id": 1, "created_at": "2026-11-28T01:14:00Z", "status": "completed", "conclusion": "success", "event": "workflow_dispatch"}]
+    # 11-28 재현: 10:14 KST 수동 성공(하루 전 시세) + 자산 줄 11-25, 기대 거래일 11-27 → 14:00 예약은 다시 돈다
+    skip, why = DG.should_skip(ok_run, "2026-11-28", 2, "schedule", eq_last="2026-11-25", expected="2026-11-27")
+    assert not skip and "다시 실행" in why, why
+    # 예전 규칙이었다면 건너뛰었음 (자산 줄 정보 없이 부르면 예전과 같음)
+    assert DG.should_skip(ok_run, "2026-11-28", 2, "schedule")[0]
+    # 11-26 재현: 수동 성공 + 자산 줄 11-24, 기대 11-25 → 다시 돈다
+    run26 = [{**ok_run[0], "created_at": "2026-11-26T01:00:00Z"}]
+    assert not DG.should_skip(run26, "2026-11-26", 2, "schedule", eq_last="2026-11-24", expected="2026-11-25")[0]
+    # 정상일: 자산 줄이 기대 거래일까지 있으면 늦은 예약은 건너뜀 (중복 0) · 휴장일 다음 날(기대 11-25)도 건너뜀
+    assert DG.should_skip(ok_run, "2026-11-28", 2, "schedule", eq_last="2026-11-27", expected="2026-11-27")[0]
+    assert DG.should_skip(run26, "2026-11-27", 2, "schedule", eq_last="2026-11-25", expected="2026-11-25")[0] is False   # 다른 날(11-26) 실행은 안 셈
+    run27 = [{**ok_run[0], "created_at": "2026-11-27T01:00:00Z"}]
+    assert DG.should_skip(run27, "2026-11-27", 2, "schedule", eq_last="2026-11-25", expected="2026-11-25")[0]
+    # 수동 실행은 항상 실행, 성공 실행이 없으면 실행 (예전과 같음)
+    assert not DG.should_skip(ok_run, "2026-11-28", 2, "workflow_dispatch", eq_last="2026-11-27", expected="2026-11-27")[0]
+    assert not DG.should_skip([{**ok_run[0], "conclusion": "failure"}], "2026-11-28", 2, "schedule", eq_last="2026-11-27", expected="2026-11-27")[0]
+    # equity_status: 자산 파일 마지막 날짜 + 달력 기대 거래일 (11-28 08:47 KST = 미국 11-27 18:47, 반일장 뒤)
+    p = Path("ledger/shadow_equity_guard_test.csv")
+    p.write_text("date,equity\n2026-11-24,100.0\n2026-11-25,101.0\n", encoding="utf-8")
+    assert DG.equity_status(p, datetime(2026, 11, 27, 18, 47, tzinfo=ET)) == ("2026-11-25", "2026-11-27")
+    assert DG.equity_status(p, datetime(2026, 11, 26, 18, 47, tzinfo=ET)) == ("2026-11-25", "2026-11-25")   # 휴장일
+    assert DG.equity_status(Path("ledger/없는파일.csv"), datetime(2026, 11, 27, 18, 47, tzinfo=ET))[0] is None
+    p.unlink()
+    # 예약 시각 08:47 KST 는 미국 동부 18:47 (마감 뒤) — 이 실행이 그 전날 봉을 기대하는 것이 맞는지
+    assert DG.SCHEDULE_KST == "08:47"
+
+
 @case("단계 실패 확인 (check_steps)")
 def _():
     f = REPO / "scripts/check_steps.py"
