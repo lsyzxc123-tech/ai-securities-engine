@@ -18,6 +18,7 @@ on:
       - "tests/research_fill_test.py"
       - "tests/research_risk_desk_test.py"
       - "tests/research_insider_test.py"
+      - "tests/research_crypto_test.py"
       - ".github/workflows/research-tests.yml"
 
 permissions:
@@ -91,6 +92,10 @@ jobs:
 
       - name: 내부자·공매도 데스크 시험 (tests/research_insider_test.py)
         run: python tests/research_insider_test.py
+
+      - name: 코인 신호 R-C1 시험 (tests/research_crypto_test.py)
+        run: python tests/research_crypto_test.py
+
       - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
         if: always()
         shell: bash
