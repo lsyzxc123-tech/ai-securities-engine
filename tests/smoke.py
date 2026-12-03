@@ -511,6 +511,12 @@ def _():
     assert not G.should_skip([ok, own], "2026-11-24", 9, "workflow_dispatch")[0]    # 수동은 항상 실행
     assert not G.should_skip([bad, prev, own], "2026-11-24", 9, "schedule")[0]      # 오늘 실패만/어제 성공 → 실행
     assert not G.should_skip([dict(ok, id=9)], "2026-11-24", 9, "schedule")[0]      # 자기 자신은 안 셈
+    run = dict(ok, status="in_progress", conclusion=None)
+    assert G.should_skip([], "2026-11-24", 9, "external", "")[0]                     # 외부 호출은 AUTORUN 꺼지면 건너뜀
+    assert G.should_skip([ok, own], "2026-11-24", 9, "external", "true")[0]          # 오늘 성공 있으면 건너뜀
+    assert G.should_skip([run, own], "2026-11-24", 9, "external", "true")[0]         # 오늘 도는 중이면 건너뜀
+    assert not G.should_skip([bad, prev, own], "2026-11-24", 9, "external", "true")[0]  # 실패만 있으면 실행
+    assert not G.should_skip([run, own], "2026-11-24", 9, "schedule")[0]             # 예약 동작은 그대로
     late = dict(ok, created_at="2026-11-23T23:50:00Z")                              # UTC 전날이지만 KST 로는 오늘
     assert G.should_skip([late], "2026-11-24", 9, "schedule")[0]
     assert G.missing_today([prev], "2026-11-24") and not G.missing_today([prev, own], "2026-11-24")
