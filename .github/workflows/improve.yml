@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "0 2 * * 6"      # 토요일 02:00 UTC (미국 금요일 저녁) · 예약 재등록 2026-11-26
   workflow_dispatch:
+    inputs:
+      via:
+        description: "외부 예약 서비스가 부를 때만 external. 손으로 돌릴 땐 비운다"
+        required: false
 
 permissions:
   contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
@@ -43,7 +47,7 @@ jobs:
       - name: 이번 주 회의가 이미 있는지 확인 (예약 실행만 건너뜀, 수동 실행은 항상 실행)
         id: check
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.via == 'external' && 'schedule' || github.event_name }}   # 외부 호출은 예약처럼 같은 주 중복이면 건너뜀
         run: python3 scripts/weekly_guard.py reports/개선일지.md "주간 개선 회의"
       - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
         if: always()
