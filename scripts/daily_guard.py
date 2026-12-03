@@ -31,17 +31,25 @@ def kst_date(ts: str) -> str:
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(KST).strftime("%Y-%m-%d")
 
 
-def should_skip(runs: list[dict], today: str, own_id: int | None, event: str) -> tuple[bool, str]:
-    """예약 실행이고, 오늘(KST) 만들어진 다른 일일 업무가 성공으로 끝났으면 건너뛴다."""
-    if event != "schedule":
+def should_skip(runs: list[dict], today: str, own_id: int | None, event: str, autorun: str = "true") -> tuple[bool, str]:
+    """예약·외부 호출 실행이고, 오늘(KST) 만들어진 다른 일일 업무가 성공했거나 도는 중이면 건너뛴다.
+    외부 호출(event="external") 은 GitHub 예약이 안 뜰 때 본사 예약 작업이 깨우는 것 — 변수 AUTORUN 이 true 가 아니면 항상 건너뛰고,
+    이미 도는 실행이 있어도 건너뛴다 (장부 이중 처리 방지). 실패만 있는 날은 실행 (재시도)."""
+    external = event == "external"
+    if external and autorun != "true":
+        return True, "외부 호출인데 AUTORUN 이 true 가 아니라 건너뜀"
+    if event != "schedule" and not external:
         return False, f"{event} 실행 — 건너뛰지 않음"
     for r in runs:
         if r.get("id") == own_id:
             continue
         if kst_date(r.get("created_at", "1970-01-01T00:00:00Z")) != today:
             continue
-        if r.get("status") == "completed" and r.get("conclusion") == "success":
+        done = r.get("status") == "completed"
+        if done and r.get("conclusion") == "success":
             return True, f"오늘({today} KST) 이미 성공한 일일 업무 있음: run {r.get('id')} ({r.get('event')}) — 중복이라 건너뜀"
+        if external and not done:
+            return True, f"오늘({today} KST) 이미 도는 일일 업무 있음: run {r.get('id')} ({r.get('event')}) — 중복이라 건너뜀"
     return False, f"오늘({today} KST) 성공한 일일 업무 없음 — 실행"
 
 
@@ -70,9 +78,10 @@ def guard() -> int:
     today = datetime.now(KST).strftime("%Y-%m-%d")
     own = int(os.environ.get("GITHUB_RUN_ID") or 0) or None
     try:
-        skip, why = should_skip(fetch_runs(), today, own, os.environ.get("EVENT", ""))
-    except Exception as ex:   # 확인 못 하면 실행 (실행을 잃는 것보다 안전)
-        skip, why = False, f"실행 기록 확인 실패({type(ex).__name__}) — 그냥 실행"
+        skip, why = should_skip(fetch_runs(), today, own, os.environ.get("EVENT", ""), os.environ.get("AUTORUN", ""))
+    except Exception as ex:   # 확인 못 하면 실행 (실행을 잃는 것보다 안전). 단 외부 호출은 확인 못 하면 건너뜀 (이중 처리 방지)
+        skip = os.environ.get("EVENT", "") == "external"
+        why = "실행 기록 확인 실패 — 외부 호출이라 건너뜀" if skip else f"실행 기록 확인 실패({type(ex).__name__}) — 그냥 실행"
     print(why)
     set_output("skip", "true" if skip else "false")
     return 0

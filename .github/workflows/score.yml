@@ -5,6 +5,10 @@ on:
     - cron: "47 23 * * 1-5"  # 평일 23:47 UTC (한국 다음날 08:47) — 예약이 몰리는 :00·:30 을 피함 (2026-11-24) · 예약 재등록 2026-11-26
                              # chart-ai(22:33), swing-lab(~23:05) 결과 커밋 이후에 돌도록
   workflow_dispatch:
+    inputs:
+      via:
+        description: "본사 예약 작업이 부를 때만 external. 손으로 돌릴 땐 비운다"
+        required: false
 
 permissions:
   contents: read             # 결과 저장은 비공개 저장소로만 (STATE_REPO_TOKEN) — 이 저장소에는 쓰지 않는다
@@ -46,7 +50,8 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.via == 'external' && 'external' || github.event_name }}
+          AUTORUN: ${{ vars.AUTORUN }}
         run: python3 scripts/daily_guard.py guard
       - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
         if: always()
