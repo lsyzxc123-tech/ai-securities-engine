@@ -28,6 +28,7 @@ defaults:
 
 jobs:
   research:
+    environment: main-only   # 시크릿은 main 에서 도는 작업에만 (Settings → Environments)
     runs-on: ubuntu-latest
     timeout-minutes: 25         # 내부자 데스크 SEC 수집 (하루 약 1~3분 × 최대 3일) 추가로 10 → 25
     steps:
