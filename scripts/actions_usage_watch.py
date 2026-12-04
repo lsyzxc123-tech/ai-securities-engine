@@ -166,7 +166,11 @@ def main() -> int:
           + ", ".join(f"{k} {v}" for k, v in per.items()) + (f" · 못 읽음 {unknown}" if unknown else ""))
     alog, amsg = api_check(month)
     print(alog)
-    msgs = [m for m in (message(per, unknown, month), amsg) if m]
+    umsg = message(per, unknown, month)
+    if umsg and unknown and sum(per.values()) < WARN_MIN and now.weekday() != 0:
+        print("못 읽은 저장소 알림은 월요일에만 보냄:", unknown)   # 하루 여러 번 반복 방지
+        umsg = None
+    msgs = [m for m in (umsg, amsg) if m]
     if not msgs:
         print("알림 없음")
         return 0
