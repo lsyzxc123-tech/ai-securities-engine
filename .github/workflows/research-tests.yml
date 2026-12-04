@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           repository: ${{ github.repository_owner }}/ai-securities
-          token: ${{ secrets.STATE_REPO_TOKEN }}
+          token: ${{ secrets.STATE_READ_TOKEN }}
           ref: main
           persist-credentials: false   # PR 코드가 도는 동안 토큰을 디스크에 남기지 않는다
       - name: 엔진 코드 가져오기 (이 저장소)
@@ -96,9 +96,3 @@ jobs:
       - name: 코인 신호 R-C1 시험 (tests/research_crypto_test.py)
         run: python tests/research_crypto_test.py
 
-      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
-        if: always()
-        shell: bash
-        env:
-          LOG_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
-        run: bash .engine/tools/save_logs.sh

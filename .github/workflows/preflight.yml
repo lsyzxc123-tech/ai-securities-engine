@@ -1,14 +1,9 @@
 name: "점검: 시크릿·비공개 저장소 연결"
 
 # 시크릿이 들어 있는지(이름만)와 비공개 저장소를 읽고 쓸 수 있는지 확인한다. 값은 어디에도 찍지 않는다.
-# 수동 실행, 그리고 워크플로·도구를 바꾸는 PR 에서 돈다 (외부 fork PR 에는 시크릿이 없어 '없음'으로 나온다).
+# 수동 실행만 한다. PR 에서는 돌지 않는다 (2026-12-04: PR 쪽 워크플로가 모든 시크릿을 받는 길을 막음).
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/**"
-      - "tools/**"
 
 permissions:
   contents: read

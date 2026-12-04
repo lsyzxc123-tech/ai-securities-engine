@@ -5,6 +5,9 @@ name: PR 시험
 #
 # 공개 엔진(2026-12-02): 시험이 읽는 규칙·설정은 비공개 저장소에서 가져온다. 외부 fork PR 에는 시크릿이 안 넘어가 시험이 시작 단계에서 멈춘다 (의도한 동작).
 #
+# 토큰(2026-12-04): PR 쪽 워크플로가 도는 이 시험에는 쓰기 권한 토큰을 주지 않는다. 비공개 저장소 읽기 전용 STATE_READ_TOKEN(Contents 읽기만)만 쓴다.
+#         그래서 이 시험은 실행 기록을 비공개 저장소에 저장하지 않는다 (실패 원인은 로컬 재현).
+#
 # 주의: GitHub 규칙상 봇 토큰(GITHUB_TOKEN)으로 만든 PR(점검관·연구원 PR)에는 이 워크플로가 돌지 않는다.
 #       그 PR 들은 점검관이 같은 시험을 자체적으로 돌려 'autoloop/checks' 표시를 남긴다 (scripts/autoloop/checks.py).
 
@@ -36,7 +39,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           repository: ${{ github.repository_owner }}/ai-securities
-          token: ${{ secrets.STATE_REPO_TOKEN }}
+          token: ${{ secrets.STATE_READ_TOKEN }}
           ref: main
           persist-credentials: false   # PR 코드가 도는 동안 토큰을 디스크에 남기지 않는다
       - name: 엔진 코드 가져오기 (이 PR)
@@ -95,12 +98,6 @@ jobs:
       - name: 부서 비중 연구 시험 (tests/research_weight_test.py)
         run: python tests/research_weight_test.py
 
-      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
-        if: always()
-        shell: bash
-        env:
-          LOG_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
-        run: bash .engine/tools/save_logs.sh
 
   # 4단계(사용자 전용) 경로 검사 — 2026-11-24 사용자 결정 (CLAUDE.md '승인 4단계').
   # 바뀐 파일이 ops/level4_paths.txt 에 걸리면 level-4 라벨을 붙이고 이 검사를 실패시킨다.
@@ -126,7 +123,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           repository: ${{ github.repository_owner }}/ai-securities
-          token: ${{ secrets.STATE_REPO_TOKEN }}
+          token: ${{ secrets.STATE_READ_TOKEN }}
           ref: main
           path: .state
           sparse-checkout: |
@@ -217,7 +214,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           repository: ${{ github.repository_owner }}/ai-securities
-          token: ${{ secrets.STATE_REPO_TOKEN }}
+          token: ${{ secrets.STATE_READ_TOKEN }}
           ref: main
           persist-credentials: false   # PR 코드가 도는 동안 토큰을 디스크에 남기지 않는다
       - name: 엔진 코드 가져오기 (이 PR)
@@ -241,9 +238,3 @@ jobs:
       - name: 게이트 점검 보고서 도구 시험 (tests/gate_report_test.py)
         run: python tests/gate_report_test.py
 
-      - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
-        if: always()
-        shell: bash
-        env:
-          LOG_TOKEN: ${{ secrets.STATE_REPO_TOKEN }}
-        run: bash .engine/tools/save_logs.sh
