@@ -21,6 +21,7 @@ defaults:
 
 jobs:
   guard:                      # 늦게 도착한 예약 실행이 같은 주에 회의를 두 번 하지 않게 (scripts/weekly_guard.py — improve.yml 과 같은 방식)
+    environment: main-only   # 시크릿은 main 에서 도는 작업에만 (Settings → Environments)
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
