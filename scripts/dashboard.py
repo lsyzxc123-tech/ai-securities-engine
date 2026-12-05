@@ -748,6 +748,16 @@ def devlog() -> dict:
     return DF.devlog()
 
 
+@section
+def attrib() -> dict:
+    return DF.attrib()
+
+
+@section
+def actlog() -> dict:
+    return DF.actlog()
+
+
 # ---------- 암호화·출력 ----------
 def encrypt(text: str, password: str) -> dict:
     from cryptography.hazmat.primitives import hashes
@@ -782,7 +792,8 @@ def build(pw: str = "") -> dict:
             "performance": performance(), "analysts": analysts(), "picks": picks(), "runs": runs(),
             "costs": costs(), "memos": memos(), "events": events(), "field": field(), "gate": gate(), "shadow_buys": shadow_buys(), "rehearsal": rehearsal(),
             "autoloop": autoloop(), "floor": floor(), "court": court(), "league": league(), "risk": risk(),
-            "research": research(), "ops": ops(), "devlog": devlog(), "health": health()}
+            "research": research(), "ops": ops(), "devlog": devlog(), "health": health(),
+            "attrib": attrib(), "actlog": actlog()}
 
 
 def assemble(html: str) -> str:

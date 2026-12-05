@@ -14,12 +14,13 @@ const FolderApp = (() => {
     {id: "research", ic: "🔬", name: "연구", kind: "섀도"},
     {id: "ops", ic: "💵", name: "비용·실행", kind: "운영"},
     {id: "dev", ic: "🛠️", name: "개발 로그", kind: "운영"},
+    {id: "actlog", ic: "📜", name: "행동 로그", kind: "섀도"},
   ];
   const ALL = FOLDERS.flatMap(f => [f, ...(f.sub || [])]);
   const byId = id => ALL.find(f => f.id === id);
   const DEFAULT = {order: FOLDERS.map(f => f.id), hidden: [], pinned: ["hq", "floor", "court", "risk"], collapsed: {}};
   let D = null, editing = false, menuOpen = false;
-  const ui = {floorDay: null, floorSel: null, floorTicker: null, courtCut: null, courtSel: null};
+  const ui = {floorDay: null, floorSel: null, floorTicker: null, courtCut: null, courtSel: null, logDept: "", logTag: ""};
 
   // ---------- 설정 저장 (try/catch: 사생활 모드 등에서 저장이 막혀도 화면은 동작) ----------
   function loadPrefs(){
@@ -211,17 +212,18 @@ const FolderApp = (() => {
     switch (id.split("/")[0]) {
       case "hq": return healthPanel(d.health) + kpis() + hero(P, d.costs || {}, d.runs || {}, G) + shadowBuysPanel(d.shadow_buys) + `<div class="grid3">${memos(d.memos, P)}${costs(d.costs || {})}${events(d.events)}</div>`;
       case "floor": return floorPage();
-      case "depts": return id === "depts" ? depts(P) + picks(d.picks) + field(d.field, P) : deptPage(id.split("/")[1]);
+      case "depts": return id === "depts" ? attribPanel(d.attrib) + depts(P) + picks(d.picks) + field(d.field, P) : attribPanel(d.attrib, id.split("/")[1]) + deptPage(id.split("/")[1]);
       case "league": return leaguePage();
       case "court": return courtPage(params);
       case "risk": return gatePanel(G) + riskPage();
       case "research": return researchPage() + rehearsalPanel(d.rehearsal);
       case "ops": return opsPage() + costs(d.costs || {}) + runs(d.runs || {});
       case "dev": return devPage() + autoloopPanel(d.autoloop);
+      case "actlog": return actlogPage();
     }
     return "";
   }
-  const PAGE_WIRE = {floor: wireFloor, court: wireCourt};
+  const PAGE_WIRE = {floor: wireFloor, court: wireCourt, actlog: wireActlog};
 
   function kpis(){
     const G = D.gate || {}, C = D.costs || {}, R = D.runs || {};
@@ -540,6 +542,45 @@ const FolderApp = (() => {
         ${bk ? `<div class="scroll"><table><thead><tr><th>장부</th><th>수익률</th><th>MDD</th><th>최저 현금</th><th>V0 대조</th><th>기준일</th></tr></thead><tbody>${bk}</tbody></table></div>` : '<p class="empty">그림자 장부 기록 없음</p>'}</section>
       ${tg ? `<section class="panel" data-w="tm"><h2>Time Machine <small>${esc(tm.asof || "")} · 그룹별 예측 vs 실제 (채점 50건 미만은 판단 보류)</small> ${kind("섀도")}</h2>
         <div class="scroll"><table><thead><tr><th>그룹</th><th>예측</th><th>채점</th><th>목표 먼저 확률</th><th>손절 먼저 확률</th><th>실제 평균</th></tr></thead><tbody>${tg}</tbody></table></div></section>` : ""}`;
+  }
+
+  // ---------- 부서별 손익 귀속 (scripts/attribution.py 와 같은 계산, 비용 반영 후) ----------
+  function attribPanel(A, only){
+    if (!A || A.error) return `<section class="panel" data-w="attrib"><h2>부서별 손익 귀속</h2>${fail(A) || '<p class="empty">기록 없음</p>'}</section>`;
+    const rows = (A.depts || []).filter(r => !only || r.key === only);
+    if (only && !rows.length) return "";
+    const tr = (r, name) => { const tot = (r.realized || 0) + (r.unrealized || 0);
+      return `<tr><td style="text-align:left">${name}</td><td class="num">${int(r.n)}${r.small ? ' <span class="chip sh">표본 적음</span>' : ""}</td><td class="num">${pct(r.win_pct)}</td>
+        <td class="num ${sign(r.realized)}">${sm(r.realized)}</td><td class="num">${isNum(r.pf) ? r.pf.toFixed(2) : "–"}</td><td class="num">${int(r.n_open)}</td>
+        <td class="num ${sign(r.unrealized)}">${sm(r.unrealized)}${r.no_price ? " ⚠️" : ""}</td><td class="num ${sign(tot)}"><b>${sm(tot)}</b></td></tr>`; };
+    const body = rows.map(r => tr(r, esc(r.label || LABEL[r.key] || r.key))).join("") + (!only && A.total ? tr(A.total, "<b>합계 (중복 없이)</b>") : "");
+    return `<section class="panel" data-w="attrib"><h2>부서별 손익 귀속 <small>비용 반영 후 · 같이 추천한 거래는 각 부서에 모두 셈 · 기록 전용</small> ${kind("섀도")}</h2>
+      <div class="scroll"><table><thead><tr><th style="text-align:left">부서</th><th>청산</th><th>승률</th><th>실현 손익</th><th>PF</th><th>보유</th><th>평가손익</th><th>합계</th></tr></thead><tbody>${body}</tbody></table></div>
+      ${A.n_flagged ? `<p class="muted" style="font-size:12.5px;margin:6px 0 0">오류로 표시된 거래 ${int(A.n_flagged)}건은 표에서 뺌. 청산 ${int(A.small_n)}건 미만은 우연 영향이 큼.</p>` : ""}</section>`;
+  }
+
+  // ---------- 행동 로그 ----------
+  const TAG_CLS = {PASS: "inc", BUY: "inc", TP: "inc", VETO: "sh", SL: "sh", TIME: "ret", WAIT: "ret", EXIT: "ret"};
+  const TAG_TIP = {PASS: "게이트 통과", VETO: "게이트 거절", BUY: "가상 매수", WAIT: "체결 대기", TP: "목표가 청산", SL: "손절", TIME: "보유 기간 만료", EXIT: "기타 청산"};
+  function actlogPage(){
+    const L = D.actlog;
+    if (!L || L.error) return `<section class="panel"><h2>행동 로그</h2>${fail(L) || '<p class="empty">기록 없음</p>'}</section>`;
+    const rows = (L.rows || []).filter(x => (!ui.logDept || (x.depts || []).includes(ui.logDept)) && (!ui.logTag || x.tag === ui.logTag));
+    const btn = (k, v, cur, lbl) => `<button class="btn2 ${cur === v ? "pri" : ""}" data-${k}="${esc(v)}" style="margin:0 4px 4px 0;padding:3px 9px">${lbl}</button>`;
+    const fd = btn("ld", "", ui.logDept, "전체 부서") + (L.depts || []).map(d => btn("ld", d, ui.logDept, esc(LABEL[d] || d))).join("");
+    const ft = btn("lt", "", ui.logTag, "전체 태그") + Object.entries(L.tags || {}).map(([t, n]) => btn("lt", t, ui.logTag, `${esc(t)} <span class="muted">${int(n)}</span>`)).join("");
+    const tb = rows.slice(0, 200).map(x => `<tr><td class="num">${md(x.date)}</td><td style="text-align:left">${(x.depts || []).map(d => esc(LABEL[d] || d)).join(", ") || "–"}</td>
+      <td>${esc(x.actor)}</td><td>${esc(x.action)}</td><td>${esc(x.ticker || "")}</td><td><span class="chip ${TAG_CLS[x.tag] || ""}" title="${esc(TAG_TIP[x.tag] || "")}">${esc(x.tag)}</span></td>
+      <td class="why">${esc(x.why || "")}</td><td class="num ${sign(x.pnl)}">${isNum(x.pnl) ? sm(x.pnl) : ""}${isNum(x.r) ? ` <span class="muted">${x.r.toFixed(2)}R</span>` : ""}</td></tr>`).join("");
+    return `<section class="panel" data-w="actlog"><h2>행동 로그 <small>누가·무엇을·왜 — 게이트 판정, 가상 매수·청산 (최근 ${int((L.rows || []).length)}건 / 전체 ${int(L.n)}건)</small> ${kind("섀도")}</h2>
+      <div class="tabsel" style="margin-bottom:4px">${fd}</div><div class="tabsel" style="margin-bottom:8px">${ft}</div>
+      ${tb ? `<div class="scroll hold"><table><thead><tr><th>날짜</th><th style="text-align:left">부서</th><th>주체</th><th>행동</th><th>종목</th><th>태그</th><th style="text-align:left">사유</th><th>손익</th></tr></thead><tbody>${tb}</tbody></table></div>` : '<p class="empty">조건에 맞는 기록이 없습니다.</p>'}</section>`;
+  }
+  function wireActlog(){
+    document.getElementById("content").onclick = e => {
+      const d = e.target.closest("[data-ld]"), t = e.target.closest("[data-lt]");
+      if (d) { ui.logDept = d.dataset.ld; rerender(); } else if (t) { ui.logTag = t.dataset.lt; rerender(); }
+    };
   }
 
   // ---------- 비용·실행 ----------
