@@ -370,3 +370,53 @@ def devlog() -> dict:
         m = re.search(r"마지막 갱신:\s*(.+)", wait.read_text(encoding="utf-8"))
         upd = m.group(1).strip() if m else None
     return {"approval": _md_tables(wait), "approval_updated": upd, "auto": _md_tables(Path("docs/자동변경_로그.md"))}
+
+
+# ---------- 부서별 손익 귀속·행동 로그 (2026-12-05) ----------
+# 표시 전용. 장부·게이트를 읽기만 하고 가중치·판정에 쓰지 않는다.
+EXIT_TAG = {"손절": "SL", "익절": "TP", "목표": "TP", "보유기간 만료": "TIME"}
+
+
+def _depts(x) -> list[str]:
+    s = _s(x) or ""
+    return [d.strip() for d in s.replace("|", ",").split(",") if d.strip()]
+
+
+def attrib() -> dict:
+    """부서별 손익 귀속 — 성과 귀속 리포트(scripts/attribution.py)와 같은 계산을 그대로 쓴다 (비용 반영 후)."""
+    import attribution as A
+    r = A.build()
+    return {"depts": r["depts"], "total": r["total"], "flagged_total": r.get("flagged_total"),
+            "n_flagged": len(r["flagged"]), "small_n": A.SMALL_N}
+
+
+def actlog(limit: int = 300) -> dict:
+    """행동 로그 — 누가(부서·게이트·장부) 무엇을 왜 했는지 시간순으로. 태그: PASS·VETO(게이트) / BUY / TP·SL·TIME(청산)."""
+    rows = []
+    g = _csv("ledger/gate_log.csv")
+    for r in g.to_dict("records"):
+        dec = _s(r.get("decision")) or ""
+        rows.append({"date": (_s(r.get("signal_date")) or "")[:10], "depts": _depts(r.get("depts")), "ticker": _s(r.get("ticker")),
+                     "actor": "게이트", "action": "게이트 " + dec, "tag": "PASS" if dec == "통과" else "VETO" if dec == "거절" else dec,
+                     "why": _s(r.get("fails") if dec == "거절" else r.get("warns"), 200), "pnl": None, "r": None, "o": 0})
+    b = _csv("ledger/shadow_book.csv")
+    for r in b.to_dict("records"):
+        base = {"depts": _depts(r.get("depts")), "ticker": _s(r.get("ticker")), "actor": "섀도 장부"}
+        st = _s(r.get("status"))
+        if st == "pending":
+            rows.append({**base, "date": (_s(r.get("signal_date")) or "")[:10], "action": "체결 대기", "tag": "WAIT",
+                         "why": "다음 거래일 시가 체결 예정", "pnl": None, "r": None, "o": 1})
+        if _s(r.get("entry_date")) and _num(r.get("entry")) is not None:
+            rows.append({**base, "date": _s(r.get("entry_date"))[:10], "action": "가상 매수", "tag": "BUY",
+                         "why": f"신호일 {(_s(r.get('signal_date')) or '')[:10]}", "pnl": None, "r": None, "o": 1})
+        if st == "closed" and _s(r.get("exit_date")):
+            why = _s(r.get("exit_reason")) or ""
+            rows.append({**base, "date": _s(r.get("exit_date"))[:10], "action": "가상 청산", "tag": EXIT_TAG.get(why, "EXIT"),
+                         "why": why, "pnl": _num(r.get("pnl_usd")), "r": _num(r.get("r_multiple")), "o": 2})
+    rows.sort(key=lambda x: (x["date"], x["o"], x["ticker"] or ""), reverse=True)
+    for x in rows:
+        x.pop("o")
+    tags = {}
+    for x in rows:
+        tags[x["tag"]] = tags.get(x["tag"], 0) + 1
+    return {"rows": rows[:limit], "n": len(rows), "tags": tags, "depts": sorted({d for x in rows for d in x["depts"]})}

@@ -49,6 +49,27 @@ check("플로어: 에이전트 책상", len(f["agents"]) >= 1)
 check("플로어: 날짜별 기록", len(f["days"]) >= 1 and all("picks" in d for d in f["days"]))
 check("플로어: 확신도 0~1", all(p["conf"] is None or 0 <= p["conf"] <= 1 for d in f["days"] for v in d["picks"].values() for p in v))
 
+
+# 부서별 손익 귀속·행동 로그 (2026-12-05): 표시 전용, 성과 귀속 리포트와 같은 숫자
+import attribution as AT  # noqa: E402
+a = D.attrib()
+check("귀속: 오류 없음", isinstance(a, dict) and "error" not in a, str(a)[:200])
+ref = AT.build()
+check("귀속: 성과 귀속 리포트와 같은 부서 표", a["depts"] == ref["depts"] and a["total"] == ref["total"])
+lg = D.actlog()
+check("행동 로그: 오류 없음", isinstance(lg, dict) and "error" not in lg, str(lg)[:200])
+check("행동 로그: 최신순", [x["date"] for x in lg["rows"]] == sorted([x["date"] for x in lg["rows"]], reverse=True))
+check("행동 로그: 태그 종류", all(x["tag"] in ("PASS", "VETO", "BUY", "WAIT", "TP", "SL", "TIME", "EXIT") for x in lg["rows"]),
+      {x["tag"] for x in lg["rows"]})
+import pandas as _pd  # noqa: E402
+_b = _pd.read_csv("ledger/shadow_book.csv") if Path("ledger/shadow_book.csv").exists() else _pd.DataFrame()
+_g = _pd.read_csv("ledger/gate_log.csv") if Path("ledger/gate_log.csv").exists() else _pd.DataFrame()
+if not _b.empty:
+    check("행동 로그: 청산 건수 = 장부 청산 건수", sum(x["action"] == "가상 청산" for x in D.DF.actlog(limit=10**9)["rows"])
+          == int(((_b["status"] == "closed") & _b["exit_date"].notna()).sum()))
+if not _g.empty:
+    check("행동 로그: 게이트 판정 건수 = 게이트 기록 건수", sum(x["actor"] == "게이트" for x in D.DF.actlog(limit=10**9)["rows"]) == len(_g))
+
 html = D.assemble(Path("dashboard/template.html").read_text(encoding="utf-8"))
 check("화면 코드가 템플릿에 들어감", "__FOLDERS_" not in html and "FolderApp" in html)
 check("암호문 자리는 그대로", html.count("/*__PAYLOAD__*/null") == 1)
