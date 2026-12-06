@@ -417,6 +417,22 @@ def _():
         st.write_text(keep, encoding="utf-8") if keep is not None else st.unlink()
 
 
+@case("대시보드: 공개 자료에 토큰 칸이 있으면 게시 중단, 갱신 버튼·토큰 경로 없음 (dashboard.assert_no_tokens)")
+def _():
+    import dashboard as D
+    D.assert_no_tokens({"trigger": None, "tokens": [{"date": "x"}], "a": [{"b": {"name": "ok"}}]})
+    for bad in ({"token": "t"}, {"trigger": {"token": "t"}}, {"x": [{"refresh_token": "t"}]}, {"GH_TOKEN": "t"}):
+        try:
+            D.assert_no_tokens(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(f"토큰 칸을 못 잡음: {list(bad)}")
+    src = (REPO / "scripts" / "dashboard.py").read_text(encoding="utf-8")
+    assert "DASHBOARD_TRIGGER_TOKEN" not in src and "def trigger_info" not in src
+    tpl = (REPO / "dashboard" / "template.html").read_text(encoding="utf-8")
+    assert "/dispatches" not in tpl and "Authorization" not in tpl and "refreshNow" not in tpl
+
+
 @case("대시보드: 모든 구역 함수에 @section 보호 장치 (dashboard.build)")
 def _():
     # 2026-11-11 PR #32 실수 재발 방지: gate() 의 @section 이 다른 함수로 옮겨가 게이트 구역 오류가 페이지 전체를 막을 수 있었다.
