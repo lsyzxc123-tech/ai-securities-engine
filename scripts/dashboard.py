@@ -770,25 +770,29 @@ def encrypt(text: str, password: str) -> dict:
     return {"v": 1, "salt": b64(salt), "iv": b64(iv), "it": it, "ct": b64(ct)}
 
 
-def trigger_info(pw: str) -> dict | None:
-    """대시보드의 '지금 갱신' 버튼용 정보. 토큰은 암호화된 데이터 안에만 들어간다."""
-    tok = os.environ.get("DASHBOARD_TRIGGER_TOKEN", "")
-    if not tok:
-        return None
-    if len(pw) < 12:
-        print("경고: DASHBOARD_PASSWORD가 12자 미만이라 '지금 갱신' 버튼을 넣지 않음 (토큰 보호)")
-        return None
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
-    if "/" not in repo:
-        return None
-    owner, name = repo.split("/", 1)
-    return {"token": tok, "owner": owner, "repo": name, "workflow": "dashboard.yml", "ref": "main"}
+TOKEN_KEY = re.compile(r"(^|_)token$", re.I)
+
+
+def assert_no_tokens(obj, path="data") -> None:
+    """공개 사이트에 싣는 자료(암호화 전)에 토큰 칸이 있으면 게시를 멈춘다.
+
+    2026-12-06: '지금 갱신' 버튼이 실행 토큰을 페이지 자료에 넣던 구조를 없앴다.
+    비밀번호만 알면 토큰을 꺼낼 수 있고, 예전 게시본은 누구나 저장해 둘 수 있었기 때문.
+    """
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str) and TOKEN_KEY.search(k) and v:
+                raise SystemExit(f"게시 중단: 공개 자료에 토큰 칸이 있음 ({path}.{k})")
+            assert_no_tokens(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            assert_no_tokens(v, f"{path}[{i}]")
 
 
 def build(pw: str = "") -> dict:
     return {"generated_kst": datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
             "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "trigger": trigger_info(pw),
+            "trigger": None,   # 갱신 버튼 없음 (토큰을 페이지에 싣지 않음, 2026-12-06)
             "performance": performance(), "analysts": analysts(), "picks": picks(), "runs": runs(),
             "costs": costs(), "memos": memos(), "events": events(), "field": field(), "gate": gate(), "shadow_buys": shadow_buys(), "rehearsal": rehearsal(),
             "autoloop": autoloop(), "floor": floor(), "court": court(), "league": league(), "risk": risk(),
@@ -811,6 +815,7 @@ def main() -> None:
         print("DASHBOARD_PASSWORD가 없거나 8자 미만 — 암호화 없이는 만들지 않음 (게시 생략)")
         return
     data = build(pw)
+    assert_no_tokens(data)
     errors = [k for k, v in data.items() if isinstance(v, dict) and "error" in v]
     payload = json.dumps(encrypt(json.dumps(data, ensure_ascii=False), pw))
     html = assemble(Path("dashboard/template.html").read_text(encoding="utf-8")).replace("/*__PAYLOAD__*/null", payload)
@@ -818,7 +823,7 @@ def main() -> None:
     Path("site/index.html").write_text(html, encoding="utf-8")
     if len(pw) < 16:
         print("권장: DASHBOARD_PASSWORD를 16자 이상으로 바꾸면 더 안전합니다")
-    print(f"대시보드 생성 완료 ({len(html) // 1024}KB, 갱신 버튼 {'있음' if data['trigger'] else '없음'})" + (f" — 실패한 구역: {', '.join(errors)}" if errors else ""))
+    print(f"대시보드 생성 완료 ({len(html) // 1024}KB, 갱신 버튼 없음)" + (f" — 실패한 구역: {', '.join(errors)}" if errors else ""))
 
 
 if __name__ == "__main__":
