@@ -168,7 +168,6 @@ function gate(msg){
   app.innerHTML = `<div class="gate"><form id="f">
     <h1>AI 증권사</h1><p>비밀번호를 입력하면 대시보드가 열립니다.</p>
     <input type="password" id="pw" autocomplete="current-password" aria-label="비밀번호" required>
-    <label><input type="checkbox" id="rem" checked> 이 기기에서 기억하기</label>
     <button class="btn" type="submit">열기</button><div class="err" id="err">${msg||""}</div></form></div>`;
   const f = document.getElementById("f");
   document.getElementById("pw").focus();
@@ -178,7 +177,6 @@ function gate(msg){
     try {
       const data = await decrypt(pw);
       currentPw = pw;
-      try { document.getElementById("rem").checked ? localStorage.setItem(KEY, pw) : localStorage.removeItem(KEY); } catch(_){}
       render(data);
     } catch(_) {
       // 이 브라우저·앱에서 암호 해제 기능(crypto.subtle)이 없으면 비밀번호와 상관없이 실패한다 → 이유를 나눠 알림
@@ -190,8 +188,8 @@ function gate(msg){
 }
 async function start(){
   if (!PAYLOAD) { app.innerHTML = '<div class="gate"><p>아직 데이터가 없습니다.</p></div>'; return; }
-  let saved = null; try { saved = localStorage.getItem(KEY); } catch(_){}
-  if (saved) { try { const data = await decrypt(saved); currentPw = saved; render(data); return; } catch(_) { try{localStorage.removeItem(KEY);}catch(_){} } }
+  // 비밀번호는 기기에 저장하지 않는다. 예전 '기억하기'가 평문으로 남긴 값은 지운다 (같은 주소의 다른 Pages 사이트도 읽을 수 있던 자리)
+  try { localStorage.removeItem(KEY); } catch(_){}
   gate();
 }
 
