@@ -571,7 +571,15 @@ function ageText(iso){
   if (h < 48) return `${Math.round(h)}시간 전`;
   return `${Math.round(h / 24)}일 전`;
 }
-const stale = iso => iso && (Date.now() - Date.parse(iso)) > 26 * 3.6e6;
+// 오래됨 = 가장 최근 '예정 실행'(일일 업무: 평일 23:47 UTC, 지연 여유 6시간) 이후로 갱신이 없음. 주말·휴무 공백은 오탐 아님 (2026-12-08).
+const lastDue = (now = Date.now()) => {
+  const GRACE = 6 * 3.6e6, DUE_MIN = 23 * 60 + 47;
+  const d = new Date(now - GRACE); d.setUTCHours(23, 47, 0, 0);
+  if (d.getTime() > now - GRACE) d.setUTCDate(d.getUTCDate() - 1);
+  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() - 1);
+  return d.getTime();
+};
+const stale = (iso, now = Date.now()) => !!iso && Date.parse(iso) < lastDue(now);
 // '지금 갱신' 버튼은 없앴다: 실행 토큰을 공개 페이지 자료에 싣지 않는다 (2026-12-06). 예전 버튼이 남긴 기록만 지운다.
 try { localStorage.removeItem("aisec_last_trigger"); } catch(_){}
 
