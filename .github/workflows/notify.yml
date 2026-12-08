@@ -55,7 +55,7 @@ jobs:
 
       - name: 라이브러리 설치 (주간 회의 요약용)
         if: github.event.workflow_run.conclusion == 'success'
-        run: pip install pandas pyyaml
+        run: pip install -r .engine/requirements.txt
 
       - name: 주간 회의 결과
         if: github.event.workflow_run.conclusion == 'success'

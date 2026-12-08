@@ -48,7 +48,7 @@ jobs:
           python-version: "3.12"
 
       - name: 라이브러리 설치
-        run: pip install pandas pyyaml yfinance
+        run: pip install -r .engine/requirements.txt
 
       - name: earnings-ai 가져오기 (읽기 전용)
         id: get_earnings
