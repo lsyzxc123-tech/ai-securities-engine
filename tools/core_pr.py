@@ -7,9 +7,7 @@
 명령 (출력은 tools/quiet.sh 로 비공개 기록에만 남는다):
   select   시험할 PR 을 골라 $WORK/todo.json, PR 본문 $WORK/<번호>.body 를 쓴다
   pending  고른 PR 의 커밋에 '시험 중' 상태를 남긴다
-  report   $WORK/<번호>.judge.json(단계 판정)·<번호>.tests.json(시험)을 합쳐 상태 3개를 남긴다 (없으면 error)
-  pack K   작업 사이에 넘길 결과(K = todo·judge·tests)를 한 줄 JSON 으로 출력
-  unpack K 환경 변수 PACK 의 JSON 을 다시 파일로 (형식이 틀리면 안 씀)
+  report   $WORK/<번호>.result.json 을 읽어 상태 3개를 남긴다 (결과 파일이 없으면 error)
   tests    pr-tests.yml 의 smoke·gate-report 시험 명령을 뽑아 한 줄씩 출력 (같은 목록을 두 곳에 적지 않게)
 
 환경 변수: CORE_PR_TOKEN (PR 읽기 + 커밋 상태 쓰기만), CORE_REPO (owner/name), WORK (작업 폴더),
@@ -125,72 +123,13 @@ def judge(res: dict | None) -> dict[str, tuple[str, str]]:
     return out
 
 
-def merge(judge_res: dict | None, tests_res: dict | None) -> dict | None:
-    """judge 작업의 단계 판정 + test 작업의 시험 결과 → judge() 가 읽는 결과 하나.
-    단계 판정(level·level4·engine_code)은 PR 쪽 파일을 실행하지 않은 judge 작업 것만 쓴다.
-    test 작업 결과에 판정 칸이 있어도 무시한다 (PR 쪽 파일이 도는 작업이라 위조될 수 있음)."""
-    if not judge_res:
-        return None
-    res = {k: judge_res.get(k) for k in ("level", "level4", "engine_code")}
-    t = tests_res or {}
-    res["smoke"], res["gate"] = t.get("smoke"), t.get("gate")
-    return res
-
-
-def _read(f: Path):
-    try:
-        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
-    except (OSError, ValueError):
-        return None
-
-
 def cmd_report(work: Path) -> int:
     for t in json.loads((work / "todo.json").read_text()):
-        n = t["number"]
-        res = merge(_read(work / f"{n}.judge.json"), _read(work / f"{n}.tests.json"))
-        states = judge(res)
-        failed = (_read(work / f"{n}.tests.json") or {}).get("failed") or []
-        for key, (state, desc) in states.items():
-            if key in ("smoke", "gate") and state == "failure" and failed:   # test 작업은 실행 기록을 저장하지 않음
-                desc = "실패: " + ", ".join(str(x) for x in failed[:3])
+        f = work / f"{t['number']}.result.json"
+        res = json.loads(f.read_text()) if f.exists() else None
+        for key, (state, desc) in judge(res).items():
             set_status(t["sha"], key, state, desc)
-        print(f"#{n} 상태 남김: {res}")
-    return 0
-
-
-PACK_KINDS = {"todo": None, "judge": "judge.json", "tests": "tests.json"}
-
-
-def cmd_pack(work: Path, kind: str) -> int:
-    """작업 사이에 넘길 결과를 한 줄 JSON 으로 출력 (GITHUB_OUTPUT 용). 숫자·종료 코드·시험 이름만 담긴다."""
-    todo = json.loads((work / "todo.json").read_text())
-    if kind == "todo":
-        print(json.dumps(todo, separators=(",", ":")))
-        return 0
-    out = {str(t["number"]): _read(work / f"{t['number']}.{PACK_KINDS[kind]}") for t in todo}
-    print(json.dumps(out, separators=(",", ":")))
-    return 0
-
-
-def cmd_unpack(work: Path, kind: str, text: str) -> int:
-    """cmd_pack 의 출력을 다시 파일로. 형식이 틀리면 아무것도 안 쓴다 (→ 결과 없음 = error)."""
-    try:
-        data = json.loads(text or "null")
-    except ValueError:
-        print(f"{kind}: 형식 오류 — 쓰지 않음")
-        return 0
-    if kind == "todo":
-        if isinstance(data, list) and all(isinstance(t, dict) and isinstance(t.get("number"), int)
-                                          and re.fullmatch(r"[0-9a-f]{40}", str(t.get("sha", ""))) for t in data):
-            (work / "todo.json").write_text(json.dumps(data), encoding="utf-8")
-        else:
-            print("todo: 형식 오류 — 쓰지 않음")
-        return 0
-    if not isinstance(data, dict):
-        return 0
-    for n, v in data.items():
-        if re.fullmatch(r"\d+", n) and isinstance(v, dict):
-            (work / f"{n}.{PACK_KINDS[kind]}").write_text(json.dumps(v), encoding="utf-8")
+        print(f"#{t['number']} 상태 남김: {res}")
     return 0
 
 
@@ -218,12 +157,6 @@ def main(argv: list[str]) -> int:
         return 0
     work = Path(os.environ["WORK"])
     work.mkdir(parents=True, exist_ok=True)
-    if argv[1] in ("pack", "unpack"):
-        kind = argv[2] if len(argv) > 2 else ""
-        if kind not in PACK_KINDS:
-            print(f"{argv[1]}: 종류는 {sorted(PACK_KINDS)}")
-            return 2
-        return cmd_pack(work, kind) if argv[1] == "pack" else cmd_unpack(work, kind, os.environ.get("PACK", ""))
     return {"select": cmd_select, "pending": cmd_pending, "report": cmd_report}[argv[1]](work)
 
 
