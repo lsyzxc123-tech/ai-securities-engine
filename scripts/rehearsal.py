@@ -18,6 +18,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+import engine_params as EP   # 비공개 기준 숫자 (못 읽으면 실행을 멈춤)
 import gate as G
 
 OUT_DIR = Path("ledger/rehearsal")
@@ -172,7 +173,8 @@ def by_dept(book: pd.DataFrame) -> list[dict]:
 
 # ---------- 시장 국면별 성과 (정의: docs/국면별_성과_기준.md — chart-ai 와 같음) ----------
 MARKET = {"up": "상승", "side": "횡보", "down": "하락"}
-MARKET_MA, MARKET_LOOKBACK, MARKET_BAND = 200, 63, 0.03
+# 국면 분류 숫자는 비공개 firm/engine_params.yaml `regime` (공개 엔진에는 값을 두지 않는다)
+MARKET_MA, MARKET_LOOKBACK, MARKET_BAND = (EP.param("regime", k) for k in ("ma_days", "lookback_days", "band"))
 
 
 def market_regime(spy_close: pd.Series) -> pd.Series:

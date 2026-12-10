@@ -2,14 +2,15 @@
 
 하는 일 (AI 호출 없음, 비용 $0)
   1. SEC EDGAR 일별 색인에서 Form 4 를 찾아 장내 매수(거래 코드 P)만 모은다 (공시일별 캐시, 한 번 받은 날은 다시 안 받음)
-  2. 최근 10영업일: 내부자 2명 이상 또는 CEO·CFO 매수 + 합계 $100k 이상 → '내부자 조건'
-  3. 야후 일봉으로 차트 셋업(종가 > 20일선, RSI ≤ 70, $5 이상, 거래대금 $20M 이상) → 둘 다 맞으면 후보
+  2. 최근 N영업일: 내부자 수 문턱 이상 또는 CEO·CFO 매수 + 합계 금액 문턱 이상 → '내부자 조건'
+  3. 야후 일봉으로 차트 셋업(종가 > 이동평균, RSI·주가·거래대금 문턱) → 둘 다 맞으면 후보
+     (문턱 숫자는 사전 등록 원문, 실행 값은 비공개 firm/engine_params.yaml `research.insider`)
   4. 공매도(days to cover·유통주식 대비 공매도 비율)는 기록만 (못 받으면 N/A)
   5. 후보를 기존 부서와 같은 채점(scripts/score.py 함수)으로 채점, 판정 문구는 사전 등록 3절
 게이트·장부·desk/ 는 건드리지 않는다. 결과: data/research/insider/, docs/research/내부자데스크_현황.md
 
 SEC 접속 규칙: 초당 10회 이하, User-Agent 에 연락처. 환경 변수 SEC_USER_AGENT (저장소 변수, 사용자가 정함)가 없으면 수집하지 않는다.
-사용법: python scripts/research/insider.py [--save] [--max-days 3]   (첫 10영업일은 수집이 짧아 신호가 덜 나옴)
+사용법: python scripts/research/insider.py [--save] [--max-days 3]   (처음 조회 기간 동안은 수집이 짧아 신호가 덜 나옴)
 """
 from __future__ import annotations
 
@@ -42,11 +43,19 @@ TICKERS_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 WORKERS = 8
 DEPT = "insider-desk"
 
-# ── R-019-1 (고정) ──
-LOOKBACK_BDAYS = 10
-MIN_INSIDERS, MIN_TOTAL_USD = 2, 100_000
-MIN_PRICE, MIN_DOLLAR_VOL_M, MAX_RSI, MA_DAYS = 5.0, 20.0, 70.0, 20
-MIN_SIGNAL_DAYS, MIN_EX10, MIN_POS_DAYS = 20, 0.30, 11
+# ── R-019-1 (고정) — 문턱·판정 숫자는 비공개 firm/engine_params.yaml `research.insider` (사전 등록 원문 그대로) ──
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import engine_params as EP  # noqa: E402  (못 읽으면 실행을 멈춤)
+
+
+def _p(key: str):
+    return EP.param("research", "insider", key)
+
+
+LOOKBACK_BDAYS = _p("lookback_bdays")
+MIN_INSIDERS, MIN_TOTAL_USD = _p("min_insiders"), _p("min_total_usd")
+MIN_PRICE, MIN_DOLLAR_VOL_M, MAX_RSI, MA_DAYS = _p("min_price"), _p("min_dollar_vol_m"), _p("max_rsi"), _p("ma_days")
+MIN_SIGNAL_DAYS, MIN_EX10, MIN_POS_DAYS = _p("min_signal_days"), _p("min_ex10"), _p("min_pos_days")
 CEO_CFO = re.compile(r"\b(CEO|CFO)\b|chief\s+(executive|financial)", re.I)
 REQ_GAP = 0.12                            # 초당 10회 미만
 
