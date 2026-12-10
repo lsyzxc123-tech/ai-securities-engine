@@ -83,6 +83,7 @@ if run_sh.exists():
     check(".engine 링크는 덮어쓰기 없이 (-sn, -sfn 금지)", "ln -sn" in code and "ln -sfn" not in code)
     stop = code.find('if [ "$code_n" -ne 0 ]')
     check("코드 경로 PR 은 시험 전에 멈춤", stop != -1 and stop < code.find("overlay.sh"))
+    check("PR 쪽 사본으로 도는 시험 파일이 지금 main 과 다르면 시험 안 함", "diff --name-only origin/main HEAD -- 'tests/*.py'" in code)
     check("시험 전 경로 검사(core_pr_paths) 를 -I 로 부름", 'python3 -I "$E/tools/core_pr_paths.py"' in code)
 paths_py = cand.parent / "core_pr_paths.py"
 if paths_py.exists():
@@ -95,6 +96,7 @@ if paths_py.exists():
         check(f"바뀐 파일 {path!r} → 시험 안 함", pp.bad_changed([("M", path)]) == [path])
     for path in ("docs/criteria/a.md", "data/연구/표.csv", "firm/engine_params.yaml", "ops/x.json"):
         check(f"자료 파일 {path!r} → 시험함", pp.bad_changed([("A", path)]) == [])
+    check("시험 파일 이름의 폴더(tests/smoke.py/a.md) → 시험 안 함", pp.bad_changed([("A", "tests/smoke.py/a.md")]) == ["tests/smoke.py/a.md"])
     check("지운 .py 는 상관없음", pp.bad_changed([("D", "scripts/old.py")]) == [])
     for mode, path in (("100644", "tests/json.pyc"), ("100644", "a/__pycache__/x"), ("100644", "x.so"), ("100644", "sitecustomize.py"),
                        ("100644", "root.py"), ("120000", "docs/link.md"), ("160000", "sub"), ("100644", ".engine/a")):

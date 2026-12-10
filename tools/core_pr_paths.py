@@ -26,7 +26,7 @@ def _git(repo: str, *args: str) -> bytes:
 
 
 # 허용 확장자라도 실행 환경을 바꾸는 경로 (설치 목록·워크플로·엔진 폴더)
-DENY_CHANGED = re.compile(r"^\.github/|(^|/)requirements[^/]*\.txt$|^\.engine(/|$)", re.I)
+DENY_CHANGED = re.compile(r"^\.github/|(^|/)requirements[^/]*\.txt$|^\.engine(/|$)|^tests/[^/]+\.py/", re.I)
 
 
 def bad_changed(entries: list[tuple[str, str]]) -> list[str]:

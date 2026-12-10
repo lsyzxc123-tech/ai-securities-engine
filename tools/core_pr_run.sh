@@ -48,7 +48,10 @@ python3 -I -c 'import json,sys;[print(t["number"], t["sha"], t["created_at"]) fo
     fi
     # 코드는 공개 엔진에서만 고친다 (비공개 쪽 코드 복사본은 실행에 안 쓰임 — 덮기로 사라짐). 바꿨으면 자동 머지 금지.
     if changed=$(git -c core.quotepath=false diff --name-only origin/main...HEAD) &&
-       unsafe=$(python3 -I "$E/tools/core_pr_paths.py" . origin/main HEAD); then
+       unsafe=$(python3 -I "$E/tools/core_pr_paths.py" . origin/main HEAD) &&
+       stale=$(git -c core.quotepath=false diff --name-only origin/main HEAD -- 'tests/*.py'); then
+      # 엔진에 없어 PR 쪽 사본이 도는 시험 파일이 지금 main 과 다르면(옛 가지 포함) 시험하지 않는다
+      unsafe=$(printf '%s\n%s' "$unsafe" "$stale")
       { printf '%s\n' "$changed" | grep -E "$ENGINE_CODE"; printf '%s\n' "$unsafe"; } | grep . > "$WORK/$n.engine_code.txt"
       code_n=$(sort -u "$WORK/$n.engine_code.txt" | grep -c .)
     else
