@@ -58,8 +58,8 @@ jobs:
         run: |
           export WORK="$RUNNER_TEMP/core"
           [ -n "$CORE_PR_TOKEN" ] || { echo "CORE_PR_TOKEN 없음"; exit 1; }
-          python3 .engine/tools/core_pr.py select
-          echo "count=$(python3 -c 'import json,sys;print(len(json.load(open(sys.argv[1]))))' "$WORK/todo.json")" >> "$GITHUB_OUTPUT"
+          python3 -I .engine/tools/core_pr.py select
+          echo "count=$(python3 -I -c 'import json,sys;print(len(json.load(open(sys.argv[1]))))' "$WORK/todo.json")" >> "$GITHUB_OUTPUT"
 
       - name: PR 가져오기 (비공개 저장소 — 토큰은 이 단계 명령에만)
         if: steps.pick.outputs.count > 0
@@ -68,7 +68,7 @@ jobs:
         run: |
           export WORK="$RUNNER_TEMP/core"
           hdr="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$STATE_REPO_TOKEN" | base64 -w0)"
-          python3 -c 'import json,sys;[print(t["number"], t["sha"]) for t in json.load(open(sys.argv[1]))]' "$WORK/todo.json" |
+          python3 -I -c 'import json,sys;[print(t["number"], t["sha"]) for t in json.load(open(sys.argv[1]))]' "$WORK/todo.json" |
           while read -r n sha; do
             d="$WORK/prs/$n"
             rm -rf "$d"; git init -q "$d"
@@ -87,7 +87,7 @@ jobs:
         env:
           CORE_PR_TOKEN: ${{ secrets.CORE_PR_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: WORK="$RUNNER_TEMP/core" python3 .engine/tools/core_pr.py pending
+        run: WORK="$RUNNER_TEMP/core" python3 -I .engine/tools/core_pr.py pending
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         if: steps.pick.outputs.count > 0
@@ -109,7 +109,7 @@ jobs:
         env:
           CORE_PR_TOKEN: ${{ secrets.CORE_PR_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: WORK="$RUNNER_TEMP/core" python3 .engine/tools/core_pr.py report
+        run: WORK="$RUNNER_TEMP/core" python3 -I .engine/tools/core_pr.py report
 
       - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)
         if: always() && (steps.pick.outputs.count > 0 || failure())   # 할 일 없는 실행은 기록하지 않음 (기록 가지가 20분마다 쌓이지 않게)

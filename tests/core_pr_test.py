@@ -72,5 +72,44 @@ if wf.exists():
 else:
     print("SKIP pr-tests.yml 없음 (비공개 저장소 위에서 도는 경우)")
 
+# 2026-12-11 보안 최소 수정: PR 쪽 파일이 판정에 끼어들지 못하게 (판정 먼저·파이썬 -I·코드 경로 PR 은 시험 안 함)
+import re as _re
+run_sh = cand.parent / "core_pr_run.sh"
+if run_sh.exists():
+    src = run_sh.read_text(encoding="utf-8")
+    code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+    check("시험 본체의 파이썬은 모두 -I", not _re.search(r"\bpython3?(?! -I)\s", code.replace("python3 -I", "")) and "python3 -I" in code)
+    check("단계 판정(pr_level)이 PR 쪽 실행(overlay·시험)보다 먼저", code.index("pr_level.py") < code.index("overlay.sh") < code.index('run_all "${SMOKE'))
+    check(".engine 링크는 덮어쓰기 없이 (-sn, -sfn 금지)", "ln -sn" in code and "ln -sfn" not in code)
+    stop = code.find('if [ "$code_n" -ne 0 ]')
+    check("코드 경로 PR 은 시험 전에 멈춤", stop != -1 and stop < code.find("overlay.sh"))
+    check("PR 쪽 사본으로 도는 시험 파일이 지금 main 과 다르면 시험 안 함", "diff --name-only origin/main HEAD -- 'tests/*.py'" in code)
+    check("시험 전 경로 검사(core_pr_paths) 를 -I 로 부름", 'python3 -I "$E/tools/core_pr_paths.py"' in code)
+paths_py = cand.parent / "core_pr_paths.py"
+if paths_py.exists():
+    import importlib.util as _iu
+    _sp = _iu.spec_from_file_location("core_pr_paths", paths_py)
+    pp = _iu.module_from_spec(_sp); _sp.loader.exec_module(pp)
+    for path in ("json.py", "docs/x/helper.py", "tests/json.pyc", "tests/__pycache__/smoke_util.cpython-312.pyc",
+                 "tests/mod.cpython-312-x86_64-linux-gnu.so", ".engine/tools/overlay.sh", "data/cache.pkl",
+                 "docs/연구/몰래.py", "scripts/x.sh", "requirements.txt", ".github/workflows/x.yml", "noext"):
+        check(f"바뀐 파일 {path!r} → 시험 안 함", pp.bad_changed([("M", path)]) == [path])
+    for path in ("docs/criteria/a.md", "data/연구/표.csv", "firm/engine_params.yaml", "ops/x.json"):
+        check(f"자료 파일 {path!r} → 시험함", pp.bad_changed([("A", path)]) == [])
+    check("시험 파일 이름의 폴더(tests/smoke.py/a.md) → 시험 안 함", pp.bad_changed([("A", "tests/smoke.py/a.md")]) == ["tests/smoke.py/a.md"])
+    check("지운 .py 는 상관없음", pp.bad_changed([("D", "scripts/old.py")]) == [])
+    for mode, path in (("100644", "tests/json.pyc"), ("100644", "a/__pycache__/x"), ("100644", "x.so"), ("100644", "sitecustomize.py"),
+                       ("100644", "root.py"), ("120000", "docs/link.md"), ("160000", "sub"), ("100644", ".engine/a")):
+        check(f"트리 {path!r}({mode}) → 시험 안 함", pp.bad_tree([(mode, path)]) == [path])
+    check("트리의 하위 폴더 .py(비공개 쪽 옛 복사본) 는 트리 검사에서 안 걸림", pp.bad_tree([("100644", "scripts/x.py")]) == [])
+    raw = "M\0docs/a.md\0A\0tests/json.pyc\0D\0old.py\0".encode()
+    check("diff -z 해석", pp.parse_diff(raw) == [("M", "docs/a.md"), ("A", "tests/json.pyc"), ("D", "old.py")])
+    raw = "100644 blob 1\tdocs/한글 이름.md\x00120000 blob 2\tl\nk\x00".encode()
+    check("ls-tree -z 해석 (한글·줄바꿈 이름)", pp.parse_tree(raw) == [("100644", "docs/한글 이름.md"), ("120000", "l\nk")])
+cw = cand.parent.parent / ".github/workflows/core-pr-tests.yml"
+if cw.exists():
+    wsrc = "\n".join(l for l in cw.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#"))
+    check("비공개 PR 시험 워크플로의 파이썬은 모두 -I", "python3 " in wsrc and all(m == "python3 -I" for m in _re.findall(r"python3(?: -I)?", wsrc)))
+
 print(f"\n{'실패 ' + str(len(fails)) + '건' if fails else '모두 통과'}")
 sys.exit(1 if fails else 0)
