@@ -15,9 +15,7 @@ mapfile -t GATE < <(python3 -I "$E/tools/core_pr.py" tests gate) || exit 2
 
 # 공개 엔진이 덮어쓰는 코드 경로 (tools/overlay.sh 와 같은 범위 + 워크플로)
 ENGINE_CODE='^(scripts/|dashboard/|tests/[^/]*\.py$|requirements\.txt$|\.github/)'
-# PR 쪽 파일이 실행될 수 있는 경로: 바뀌었거나(어느 폴더든) 루트에 있거나 .engine 이 있으면 시험을 돌리지 않는다
-UNSAFE_CHANGED='^\.engine(/|$)|\.(py|pth|sh|pkl|pickle)$|^requirements\.txt$|^\.github/'
-UNSAFE_TREE='^\.engine(/|$)|^[^/]+\.(py|pth)$'
+# PR 쪽 파일이 실행될 수 있는지는 tools/core_pr_paths.py 가 본다 (바뀐 파일은 자료 확장자만 허용, 트리의 .pyc·.so·링크 등 금지)
 
 run_all() {   # 시험 명령들을 차례로 돌리고 하나라도 실패하면 1
   local rc=0 c
@@ -49,9 +47,9 @@ python3 -I -c 'import json,sys;[print(t["number"], t["sha"], t["created_at"]) fo
       level=2
     fi
     # 코드는 공개 엔진에서만 고친다 (비공개 쪽 코드 복사본은 실행에 안 쓰임 — 덮기로 사라짐). 바꿨으면 자동 머지 금지.
-    if changed=$(git diff --name-only origin/main...HEAD) && tree=$(git ls-tree -r --name-only HEAD); then
-      printf '%s\n' "$changed" | grep -E "$ENGINE_CODE|$UNSAFE_CHANGED" > "$WORK/$n.engine_code.txt"
-      printf '%s\n' "$tree" | grep -E "$UNSAFE_TREE" >> "$WORK/$n.engine_code.txt"
+    if changed=$(git -c core.quotepath=false diff --name-only origin/main...HEAD) &&
+       unsafe=$(python3 -I "$E/tools/core_pr_paths.py" . origin/main HEAD); then
+      { printf '%s\n' "$changed" | grep -E "$ENGINE_CODE"; printf '%s\n' "$unsafe"; } | grep . > "$WORK/$n.engine_code.txt"
       code_n=$(sort -u "$WORK/$n.engine_code.txt" | grep -c .)
     else
       code_n=-1   # 비교 실패 → 판정에서 error (통과로 치지 않음)

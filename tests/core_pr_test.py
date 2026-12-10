@@ -83,12 +83,27 @@ if run_sh.exists():
     check(".engine 링크는 덮어쓰기 없이 (-sn, -sfn 금지)", "ln -sn" in code and "ln -sfn" not in code)
     stop = code.find('if [ "$code_n" -ne 0 ]')
     check("코드 경로 PR 은 시험 전에 멈춤", stop != -1 and stop < code.find("overlay.sh"))
-    for pat, path in (("UNSAFE_CHANGED", "json.py"), ("UNSAFE_CHANGED", "docs/x/helper.py"), ("UNSAFE_CHANGED", ".engine/tools/overlay.sh"),
-                      ("UNSAFE_CHANGED", "data/cache.pkl"), ("UNSAFE_TREE", "sitecustomize.py"), ("UNSAFE_TREE", ".engine")):
-        rx = _re.search(pat + r"='([^']+)'", src).group(1)
-        check(f"{pat} 가 {path} 를 잡음", _re.search(rx, path) is not None)
-    rx = _re.search(r"UNSAFE_CHANGED='([^']+)'", src).group(1)
-    check("문서 PR 은 코드 경로 아님", _re.search(rx, "docs/criteria/a.md") is None)
+    check("시험 전 경로 검사(core_pr_paths) 를 -I 로 부름", 'python3 -I "$E/tools/core_pr_paths.py"' in code)
+paths_py = cand.parent / "core_pr_paths.py"
+if paths_py.exists():
+    import importlib.util as _iu
+    _sp = _iu.spec_from_file_location("core_pr_paths", paths_py)
+    pp = _iu.module_from_spec(_sp); _sp.loader.exec_module(pp)
+    for path in ("json.py", "docs/x/helper.py", "tests/json.pyc", "tests/__pycache__/smoke_util.cpython-312.pyc",
+                 "tests/mod.cpython-312-x86_64-linux-gnu.so", ".engine/tools/overlay.sh", "data/cache.pkl",
+                 "docs/연구/몰래.py", "scripts/x.sh", "requirements.txt", ".github/workflows/x.yml", "noext"):
+        check(f"바뀐 파일 {path!r} → 시험 안 함", pp.bad_changed([("M", path)]) == [path])
+    for path in ("docs/criteria/a.md", "data/연구/표.csv", "firm/engine_params.yaml", "ops/x.json"):
+        check(f"자료 파일 {path!r} → 시험함", pp.bad_changed([("A", path)]) == [])
+    check("지운 .py 는 상관없음", pp.bad_changed([("D", "scripts/old.py")]) == [])
+    for mode, path in (("100644", "tests/json.pyc"), ("100644", "a/__pycache__/x"), ("100644", "x.so"), ("100644", "sitecustomize.py"),
+                       ("100644", "root.py"), ("120000", "docs/link.md"), ("160000", "sub"), ("100644", ".engine/a")):
+        check(f"트리 {path!r}({mode}) → 시험 안 함", pp.bad_tree([(mode, path)]) == [path])
+    check("트리의 하위 폴더 .py(비공개 쪽 옛 복사본) 는 트리 검사에서 안 걸림", pp.bad_tree([("100644", "scripts/x.py")]) == [])
+    raw = "M\0docs/a.md\0A\0tests/json.pyc\0D\0old.py\0".encode()
+    check("diff -z 해석", pp.parse_diff(raw) == [("M", "docs/a.md"), ("A", "tests/json.pyc"), ("D", "old.py")])
+    raw = "100644 blob 1\tdocs/한글 이름.md\x00120000 blob 2\tl\nk\x00".encode()
+    check("ls-tree -z 해석 (한글·줄바꿈 이름)", pp.parse_tree(raw) == [("100644", "docs/한글 이름.md"), ("120000", "l\nk")])
 cw = cand.parent.parent / ".github/workflows/core-pr-tests.yml"
 if cw.exists():
     wsrc = "\n".join(l for l in cw.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#"))
