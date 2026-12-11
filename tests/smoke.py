@@ -388,6 +388,11 @@ def _():
     for f in left:
         f.unlink()
     made = []
+    # 시험 전용 가중치 (2026-12): 실제 설정이 부서 가중치 0 이어도 이 경고 로직을 시험할 수 있게 임시 폴더의 설정만 바꿈
+    tun = Path("firm/tunable.yaml")
+    tun_keep = tun.read_text(encoding="utf-8") if tun.exists() else None
+    tun.parent.mkdir(exist_ok=True)
+    tun.write_text("weight_earnings-ai: 1.0\nweight_analyst-desk: 1.0\n", encoding="utf-8")   # 자리 표시 값
     def put(d):
         f = cand / f"{d}-analyst-desk.csv"
         f.write_text("date,dept,ticker,score\n" + f"{d},analyst-desk,AAA,50\n", encoding="utf-8")
@@ -410,6 +415,7 @@ def _():
         put("2026-11-12")                                                                      # 신호일보다 뒤 날짜는 무시
         assert D.desk_lag() == {"signal": "2026-11-11", "used": "2026-11-10"}, D.desk_lag()
     finally:
+        tun.write_text(tun_keep, encoding="utf-8") if tun_keep is not None else tun.unlink()
         for f in made:
             f.unlink(missing_ok=True)
         for f, b in left.items():
