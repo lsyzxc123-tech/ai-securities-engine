@@ -11,6 +11,8 @@
 진입 = 신호 다음 거래일 시가, 같은 날 손절·익절이 모두 닿으면 손절로 처리(보수적).
 수수료·슬리피지: 매수는 costs.slippage_bps 만큼 비싸게, 매도는 그만큼 싸게 체결한 것으로 기록 (costs.start_date 이후 체결만).
 수량: 진입 전날까지의 가상 장부 평가액 기준 (고정 계좌 크기 아님).
+현금·총노출 한도(선택): gate_rules 의 risk.max_gross_exposure_pct 가 있으면 매수 금액 합계를 현금 기준 한도 안으로 묶는다
+(판정 단계·진입 단계 두 번). 없으면 예전과 똑같이 돈다. 값은 비공개 firm/gate_rules.yaml 에만 둔다.
 """
 import json
 import math
@@ -294,13 +296,77 @@ def _check_exit(book: pd.DataFrame, i, df: pd.DataFrame, rules: dict, holding: i
             break
 
 
+# ---------- 현금·총노출 한도 (C1) ----------
+# 근거: 비공개 저장소 docs/게이트_노출한도_제안_2026-11-12.md 2절 (승인안 = 현금 기준 + 초과 시 수량 축소).
+# 현물 원칙: 매수 금액 합계는 현금 기준 금액을 넘을 수 없다 (설정이 그보다 크면 실행을 멈춘다 — 신용 매수 금지).
+GROSS_MODES = ("shrink", "reject")
+
+
+def gross_limit(rules: dict) -> tuple[float | None, str]:
+    """(한도 비율 0~1, 초과 처리). 설정이 없으면 (None, "") = 한도 없음(예전 동작). 이상한 값이면 멈춘다(fail closed)."""
+    risk = rules.get("risk") or {}
+    pct = risk.get("max_gross_exposure_pct")
+    if pct is None:
+        return None, ""
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not math.isfinite(pct) or not 0 < pct <= 100:
+        raise ValueError("risk.max_gross_exposure_pct 는 0 초과 100 이하 숫자여야 함 (현금을 넘는 매수 금지)")
+    mode = risk.get("gross_exposure_over", "shrink")
+    if mode not in GROSS_MODES:
+        raise ValueError(f"risk.gross_exposure_over 는 {GROSS_MODES} 중 하나여야 함")
+    return float(pct) / 100, mode
+
+
+def _num(v) -> float:
+    v = pd.to_numeric(v, errors="coerce")
+    return float(v) if pd.notna(v) else 0.0
+
+
+def cash_room_at_open(book: pd.DataFrame, day, account: float, ratio: float) -> float:
+    """그날 시가 시점에 더 살 수 있는 금액 = 현금 기준 금액 × 비율 − 시가에 들고 있는 매수 금액.
+
+    현금 기준 금액 = 시작 자금 + 그날 전에 확정된 손익. 그날 청산될 종목도 시가에는 보유 중이므로 사용 중으로 센다
+    (나중에 팔릴 것을 미리 알고 자리를 비워 주지 않음 — 제안서 2-1). 연구 장부 engine.cash_of 와 같은 계산.
+    """
+    d = pd.Timestamp(day)
+    base, used = float(account), 0.0
+    for _, r in book.iterrows():
+        ed = pd.to_datetime(r.get("entry_date"), errors="coerce")
+        xd = pd.to_datetime(r.get("exit_date"), errors="coerce")
+        if pd.notna(xd) and xd < d and r.get("status") == "closed":
+            base += _num(r.get("pnl_usd"))
+        if pd.notna(ed) and ed <= d and (r.get("status") == "open" or (pd.notna(xd) and xd >= d)):
+            used += _num(r.get("entry")) * _num(r.get("shares"))
+    return base * ratio - used
+
+
+def cash_room_at_judge(book: pd.DataFrame, account: float, ratio: float, equity: float, max_pos_pct: float,
+                       approved_today: list[dict]) -> float:
+    """판정 단계 여유 = 현금 기준 금액 × 비율 − 보유 매수 금액 − 진입 대기 계획 금액 − 오늘 먼저 통과한 계획 금액.
+
+    계획 금액을 모르는 진입 대기(장부의 pending, cost 없는 통과 목록)는 종목 한도 최대치로 잡는다 (보수적으로).
+    """
+    closed = book[book["status"] == "closed"]
+    base = float(account) + float(pd.to_numeric(closed["pnl_usd"], errors="coerce").fillna(0).sum())
+    op = book[book["status"] == "open"]
+    used = float((pd.to_numeric(op["entry"], errors="coerce").fillna(0) * pd.to_numeric(op["shares"], errors="coerce").fillna(0)).sum())
+    cap = equity * max_pos_pct / 100
+    used += cap * int((book["status"] == "pending").sum())
+    used += sum(float(a["cost"]) if a.get("cost") is not None else cap for a in approved_today)
+    return base * ratio - used
+
+
 def update_book(book: pd.DataFrame, px: dict, rules: dict, holding: int) -> pd.DataFrame:
     risk = rules["risk"]
     for i, r in book.iterrows():  # 1) 이미 보유 중인 종목 청산 확인 (새 진입 수량 계산 전에 손익 확정)
         if r["status"] == "open" and px.get(r["ticker"]) is not None:
             _check_exit(book, i, px[r["ticker"]], rules, holding)
     eq = None  # 수량 계산용 평가액 곡선 — 진입 대기가 있을 때만 계산
-    for i, r in book.iterrows():  # 2) 진입 대기 → 신호 다음 거래일 시가 진입
+    ratio, over = gross_limit(rules)
+    order = book.index
+    if ratio is not None:   # 한도가 있으면 신호일 순서대로 진입 (먼저 통과한 것이 먼저 자리를 차지)
+        order = book.sort_values("signal_date", kind="stable").index
+    for i in order:  # 2) 진입 대기 → 신호 다음 거래일 시가 진입
+        r = book.loc[i]
         df = px.get(r["ticker"])
         if df is None or r["status"] != "pending":
             continue
@@ -320,8 +386,16 @@ def update_book(book: pd.DataFrame, px: dict, rules: dict, holding: int) -> pd.D
         sc = float(r["risk_scale"]) if pd.notna(r.get("risk_scale")) else 1.0
         shares = math.floor(min(equity * risk["risk_per_trade_pct"] * sc / 100 / per,
                                 equity * risk["max_position_pct"] / 100 / fill)) if per > 0 else 0
+        why = "수량 0 (진입 취소)"
+        if ratio is not None and shares >= 1:   # 현금·총노출 한도: 그날 시가 시점 여유 안에서만
+            room = cash_room_at_open(book, day, rules["account_usd"], ratio)
+            if over == "shrink":
+                shares = min(shares, math.floor(max(room, 0.0) / fill))
+                why = "수량 0 (현금·총노출 한도)" if shares < 1 else why
+            elif shares * fill > room:
+                shares, why = 0, "진입 거절 (현금·총노출 한도)"
         if shares < 1:
-            book.loc[i, ["status", "exit_reason"]] = ["closed", "수량 0 (진입 취소)"]
+            book.loc[i, ["status", "exit_reason"]] = ["closed", why]
             continue
         book.loc[i, ["status", "entry_date", "entry", "stop", "target", "shares", "risk_usd"]] = [
             "open", day.strftime("%Y-%m-%d"), round(fill, 4), round(stop, 4),
@@ -500,7 +574,21 @@ def judge(t: str, signal: str, df: pd.DataFrame | None, m: dict, book: pd.DataFr
             "target_plan": round(close + risk["reward_risk"] * per, 2), "shares_plan": shares,
             "risk_usd": round(risk_usd, 2), "atr_pct": round(atr_pct, 2), "rr": risk["reward_risk"],
             "risk_scale": scale if scale > 0 else 1.0}
-    if shares < 1:
+    ratio, over = gross_limit(rules)
+    cash_fail = False
+    if ratio is not None and shares >= 1:   # 현금·총노출 한도 (판정 단계)
+        room = cash_room_at_judge(book, rules["account_usd"], ratio, equity, risk["max_position_pct"], approved_today)
+        if over == "shrink":
+            shares = min(shares, math.floor(max(room, 0.0) / close))
+            cash_fail = shares < 1
+            if cash_fail:
+                fails.append(f"현금·총노출 한도 (여유 ${room:,.0f})")
+        elif shares * close > room:
+            cash_fail = True
+            fails.append(f"현금·총노출 한도 (계획 ${shares * close:,.0f} > 여유 ${room:,.0f})")
+        risk_usd = shares * per
+        plan.update(shares_plan=shares, risk_usd=round(risk_usd, 2))
+    if shares < 1 and not cash_fail:
         fails.append("수량 0 (손절폭 대비 계좌가 작음)")
     open_risk = float(pd.to_numeric(live["risk_usd"], errors="coerce").fillna(0).sum()) + sum(x["risk_usd"] for x in approved_today)
     if (open_risk + risk_usd) / equity * 100 > risk["max_open_risk_pct"]:
@@ -574,7 +662,8 @@ def main() -> None:
                    "earnings": str(m["earnings"]) if m.get("earnings") else None, **plan}
             rows.append(row)
             if ok:
-                approved.append({"ticker": t["ticker"], "sector": m.get("sector"), "risk_usd": plan.get("risk_usd", 0)})
+                approved.append({"ticker": t["ticker"], "sector": m.get("sector"), "risk_usd": plan.get("risk_usd", 0),
+                                 "cost": plan.get("shares_plan", 0) * plan.get("entry_plan", 0)})
                 row_b = {c: None for c in BOOK_COLS} | {
                     "id": f"{signal}-{t['ticker']}", "ticker": t["ticker"], "sector": m.get("sector"),
                     "signal_date": signal, "status": "pending", "risk_usd": plan.get("risk_usd"), "depts": t["depts"],
