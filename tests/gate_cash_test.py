@@ -222,6 +222,54 @@ def _():
     assert mine == theirs, (mine, theirs)
 
 
+# ---- 분리 검증 (① 현금 초과 차단 / ② 종목 비중 / ③ 부서 가중치 는 따로 승인되므로 각각 단독으로 시험) ----
+@case("분리 ① 현금 한도만 켜고 종목 비중은 그대로: 종목당 수량 불변, 합계만 묶임")
+def _():
+    n = 9
+    off = G.update_book(book(*pendings(n)), px_for([f"T{k}" for k in range(n)]), rules(), 5)
+    on = G.update_book(book(*pendings(n)), px_for([f"T{k}" for k in range(n)]), rules(max_gross_exposure_pct=100), 5)
+    o1 = on[on["entry_date"].notna()]
+    assert list(on["shares"])[:6] == list(off["shares"])[:6]           # 여유 안의 종목은 수량 같음
+    assert (o1["entry"] * o1["shares"]).sum() <= 100000 + 1e-6
+
+
+@case("분리 ② 종목 비중만 낮추고 현금 한도 없음: 종목당 상한만 바뀌고, 많이 들어오면 현금은 여전히 음수 가능")
+def _():
+    n = 9
+    b = G.update_book(book(*pendings(n)), px_for([f"T{k}" for k in range(n)]), rules(max_position_pct=13), 5)
+    o = b[b["entry_date"].notna()]
+    assert len(o) == n and set(o["shares"]) == {130}, list(o["shares"])   # 100000×13%÷100 (자리 표시 값)
+    assert (o["entry"] * o["shares"]).sum() > 100000                     # 비중만으로는 현금 초과를 못 막음 → ①이 따로 필요
+
+
+@case("분리 ①+② 같이: 종목 상한과 현금 한도가 둘 다 지켜짐")
+def _():
+    n = 9
+    b = G.update_book(book(*pendings(n)), px_for([f"T{k}" for k in range(n)]), rules(max_position_pct=13, max_gross_exposure_pct=100), 5)
+    o = b[b["entry_date"].notna()]
+    assert max(o["shares"]) <= 130 and (o["entry"] * o["shares"]).sum() <= 100000 + 1e-6, list(o["shares"])
+    assert list(o["shares"]) == [130] * 7 + [90], list(o["shares"])      # 7×13,000 = 91,000 → 8번째 9,000, 9번째 취소
+
+
+@case("분리 ③ 부서 가중치 0: 티켓이 안 만들어짐 (make_tickets) — 게이트 한도와 무관")
+def _():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    cand = Path("desk/candidates")
+    cand.mkdir(parents=True, exist_ok=True)
+    d = (pd.Timestamp(datetime.now(ZoneInfo("America/New_York")).date()) - pd.offsets.BDay(1)).strftime("%Y-%m-%d")
+    f = cand / "x.csv"
+    f.write_text(f"date,dept,ticker,score\n{d},dept-a,AAA,5\n{d},dept-b,BBB,3\n", encoding="utf-8")
+    try:
+        base = {"min_composite": 0.0, "top_n": 5}
+        sig, t = G.make_tickets(base | {"weight_dept-a": 1.0, "weight_dept-b": 1.0})
+        assert sig == d and len(t) == 2, (sig, t)
+        sig, t = G.make_tickets(base | {"weight_dept-a": 0.0, "weight_dept-b": 0.0})
+        assert sig is None and t.empty, (sig, t)
+    finally:
+        f.unlink()
+
+
 if __name__ == "__main__":
     ok = all(r[1] for r in results)
     for name, good, msg in results:
