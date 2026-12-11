@@ -888,6 +888,12 @@ def _():
     assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
 
 
+@case("게이트 현금·총노출 한도 시험 묶음 (tests/gate_cash_test.py — 가짜 시세, 설정 없으면 예전과 같음)")
+def _():
+    p = subprocess.run([sys.executable, str(REPO / "tests/gate_cash_test.py")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
+
+
 ok = all(r[1] for r in results)
 for name, good, msg in results:
     print(("✅ " if good else "❌ ") + name + (f" — {msg}" if msg else ""))
