@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOLDOUT_REPORT_GLOB = "코인신호_R-C1_홀드아웃*.md"
 
 PARAMS = ROOT / "research" / "params" / "R-C1-1.json"
+PARAMS_C2 = ROOT / "research" / "params" / "R-C2-1.json"            # 두 번째 사전 등록 (없으면 그 가설은 건너뜀)
 QC_PARAMS = ROOT / "research" / "params" / "crypto_dataqc.json"   # 자료 점검 문턱 (보고용, 없어도 됨)
 
 
@@ -52,10 +53,38 @@ MDD_RATIO = float(_P["mdd_ratio"])
 MIN_TRADES = int(_P["min_trades"])
 
 
-def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
+def _load_c2(path: Path | None = None) -> dict | None:
+    """두 번째 사전 등록(H3) 값. 파일이 없으면 None (가설을 건너뜀). 있는데 못 읽으면 멈춘다 — 조용히 빼지 않는다."""
+    path = path or PARAMS_C2
+    if not path.exists():
+        return None
+    try:
+        q = json.loads(path.read_text(encoding="utf-8"))
+        return dict(sma_n=int(q["sma_n"]), vol_target=float(q["vol_target"]), vol_window=int(q["vol_window"]),
+                    vol_annualize_days=float(q["vol_annualize_days"]), max_frac=float(q["max_frac"]),
+                    fee=float(q["fee"]), slip=float(q["slip"]), funding_day=float(q["funding_day"]),
+                    periods={k: tuple(v) for k, v in q["periods"].items()},
+                    mdd_ratio=float(q["mdd_ratio"]), min_trades=int(q["min_trades"]))
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        sys.exit(f"사전 등록 값 파일을 못 읽음: {path.name} ({type(e).__name__})")
+
+
+def c2_same_terms(c2: dict) -> bool:
+    """H3 는 첫 등록과 같은 비용·기간·판정 기준으로만 비교한다. 다르면 돌리지 않는다."""
+    return (c2["fee"], c2["slip"], c2["funding_day"], c2["mdd_ratio"], c2["min_trades"], c2["periods"]) == \
+           (FEE, SLIP, FUNDING_DAY, MDD_RATIO, MIN_TRADES, PERIODS)
+
+
+def entry_fraction(df: pd.DataFrame, c2: dict) -> pd.Series:
+    """진입 때 자산 중 넣는 비율 = min(상한, 목표 변동성 ÷ 최근 실현 변동성). 계산 못 하는 날은 NaN (진입 안 함)."""
+    vol = df["Close"].pct_change().rolling(c2["vol_window"]).std() * math.sqrt(c2["vol_annualize_days"])
+    return (c2["vol_target"] / vol).clip(upper=c2["max_frac"])
+
+
+def add_indicators(df: pd.DataFrame, sma_n: int | None = None) -> pd.DataFrame:
     """SMA(SMA_N) 종가, ATR(ATR_N) = 참 범위의 ATR_N일 단순 평균."""
     d = df.copy()
-    d["sma"] = d["Close"].rolling(SMA_N).mean()
+    d["sma"] = d["Close"].rolling(sma_n or SMA_N).mean()
     prev = d["Close"].shift(1)
     tr = pd.concat([d["High"] - d["Low"], (d["High"] - prev).abs(), (d["Low"] - prev).abs()], axis=1).max(axis=1)
     d["atr"] = tr.rolling(ATR_N).mean()
@@ -92,8 +121,11 @@ class Result:
 
 
 def run_sleeve(df: pd.DataFrame, start: str, end: str, leverage: float = 1, allow_short: bool = False,
-               ticker: str = "") -> Result:
-    """코인 하나, 자산 1.0 에서 시작. df 는 add_indicators 뒤 (start 이전 행 포함)."""
+               ticker: str = "", stops: bool = True, frac: pd.Series | None = None) -> Result:
+    """코인 하나, 자산 1.0 에서 시작. df 는 add_indicators 뒤 (start 이전 행 포함).
+
+    stops=False 면 손절·익절(과 그 뒤 잠금)을 쓰지 않는다. frac 을 주면 진입 때 자산의 그 비율(전일 값)만 넣고
+    나머지는 현금으로 둔다 (NaN 이면 진입 안 함). 둘 다 기본값이면 첫 등록(H1·H2) 동작 그대로다."""
     L = float(leverage)
     cost = FEE + SLIP
     liq_move = 1.0 / L - MAINT
@@ -123,7 +155,7 @@ def run_sleeve(df: pd.DataFrame, start: str, end: str, leverage: float = 1, allo
         cur.exit_date, cur.exit, cur.reason = str(idx[i].date()), price, reason
         cur.ret = val / margin - 1
         trades.append(cur)
-        cash, pos, margin, paid, cur = val, 0, 0.0, 0.0, None
+        cash, pos, margin, paid, cur = cash + val, 0, 0.0, 0.0, None
 
     for k, i in enumerate(days):
         bar = df.iloc[i]
@@ -142,38 +174,40 @@ def run_sleeve(df: pd.DataFrame, start: str, end: str, leverage: float = 1, allo
         # 1) 시가: 신호 바뀜 → 청산 / 진입
         if pos != 0 and want != pos:
             close_pos(i, o, "신호 바뀜")
-        if pos == 0 and want != 0 and cash > 0:
-            pos, margin, entry = want, cash, o
+        f = 1.0 if frac is None else frac.iloc[i - 1]
+        if pos == 0 and want != 0 and cash > 0 and f == f and f > 0:
+            pos, margin, entry = want, cash * min(float(f), 1.0), o
             paid = margin * L * cost
             atr = prev["atr"]
             stop = entry - pos * STOP_ATR * atr
             tp = entry + pos * TP_ATR * atr
             cur = Trade(ticker, pos, str(idx[i].date()), entry)
-            cash = 0.0
+            cash = cash - margin
         # 2) 장중: 청산(강제) → 손절 → 익절 (손절 먼저)
         if pos != 0:
             exposure += 1
             liq_px = entry * (1 - pos * liq_move)
             worst = lo if pos == 1 else h
             best = h if pos == 1 else lo
-            gap_stop = (o <= stop) if pos == 1 else (o >= stop)
-            stop_hit = (worst <= stop) if pos == 1 else (worst >= stop)
+            gap_stop = stops and ((o <= stop) if pos == 1 else (o >= stop))
+            stop_hit = stops and ((worst <= stop) if pos == 1 else (worst >= stop))
             liq_hit = (worst <= liq_px) if pos == 1 else (worst >= liq_px)
-            liq_before_stop = (liq_px >= stop) if pos == 1 else (liq_px <= stop)
+            liq_before_stop = (not stops) or ((liq_px >= stop) if pos == 1 else (liq_px <= stop))
             gap_liq = (o <= liq_px) if pos == 1 else (o >= liq_px)
             if liq_hit and (liq_before_stop or gap_liq):
                 cur.exit_date, cur.exit, cur.reason, cur.ret = str(idx[i].date()), liq_px, "청산", -1.0
                 trades.append(cur)
                 liqs += 1
-                cash, pos, margin, paid, cur = 0.0, 0, 0.0, 0.0, None
-                ruin = str(idx[i].date())
-                eq_out[idx[i]] = 0.0
+                pos, margin, paid, cur = 0, 0.0, 0.0, None
+                if cash <= 0:
+                    ruin = str(idx[i].date())
+                eq_out[idx[i]] = cash
                 continue
             if gap_stop:
                 d = pos; close_pos(i, o, "손절(갭)"); lock = d
             elif stop_hit:
                 d = pos; close_pos(i, stop, "손절"); lock = d
-            elif (best >= tp) if pos == 1 else (best <= tp):
+            elif stops and ((best >= tp) if pos == 1 else (best <= tp)):
                 d = pos; close_pos(i, max(o, tp) if d == 1 else min(o, tp), "익절"); lock = d
         # 3) 종가: 펀딩 → 평가
         if pos != 0:
@@ -183,11 +217,12 @@ def run_sleeve(df: pd.DataFrame, start: str, end: str, leverage: float = 1, allo
                 cur.exit_date, cur.exit, cur.reason, cur.ret = str(idx[i].date()), c, "청산", -1.0
                 trades.append(cur)
                 liqs += 1
-                cash, pos, margin, paid, cur = 0.0, 0, 0.0, 0.0, None
-                ruin = str(idx[i].date())
-                eq_out[idx[i]] = 0.0
+                pos, margin, paid, cur = 0, 0.0, 0.0, None
+                if cash <= 0:
+                    ruin = str(idx[i].date())
+                eq_out[idx[i]] = cash
                 continue
-            eq_out[idx[i]] = val
+            eq_out[idx[i]] = cash + val
         else:
             eq_out[idx[i]] = cash
     # 기간 끝: 마지막 종가로 청산 (비용 포함)
@@ -320,6 +355,23 @@ def evaluate(prices: dict, start: str, end: str) -> dict:
                 exposure=sum(r.exposure_days for r in res.values()) / (2 * ndays) if ndays else float("nan"),
                 verdict=verdict(m, rep["bench_comb"], ts) if L == 1 else None,
             )
+    # 두 번째 사전 등록 (H3): 같은 자료·같은 기간·같은 기준으로 같은 실행에서 함께 돌린다
+    c2 = _load_c2()
+    if c2 is not None:
+        if not c2_same_terms(c2):
+            sys.exit("두 번째 사전 등록의 비용·기간·판정 기준이 첫 등록과 다름 — 돌리지 않음")
+        ind2 = {t: add_indicators(prices[t], c2["sma_n"]) for t in prices}
+        res = {t: run_sleeve(ind2[t], start, end, 1, False, t, stops=False, frac=entry_fraction(prices[t], c2)) for t in ind2}
+        comb = (0.5 * res[TICKERS[0]].equity + 0.5 * res[TICKERS[1]].equity).dropna()
+        m, ts = metrics(comb), trade_stats(res[TICKERS[0]].trades + res[TICKERS[1]].trades)
+        ndays = len(comb)
+        rep["runs"]["H3_1x"] = dict(
+            comb=m, trades=ts,
+            per={t: dict(**metrics(res[t].equity), **trade_stats(res[t].trades),
+                         liq=res[t].liquidations, ruin=res[t].ruin_date) for t in res},
+            exposure=sum(r.exposure_days for r in res.values()) / (2 * ndays) if ndays else float("nan"),
+            verdict=verdict(m, rep["bench_comb"], ts),
+        )
     return rep
 
 
@@ -334,7 +386,7 @@ def num(x):
 def to_md(rep: dict, label: str) -> str:
     s, e = rep["period"]
     L = [f"# 코인 신호 R-C1 — {label} ({s} ~ {e})", "",
-         "사전 등록: research/prereg/R-C1-1.md. 생존·선택 편향 있음 (지금 1·2등 코인만).", "",
+         "사전 등록: research/prereg/R-C1-1.md (H1·H2), research/prereg/R-C2-1.md (H3, 값 파일이 있을 때만). 생존·선택 편향 있음 (지금 1·2등 코인만).", "",
          "## 자료 점검", "| 코인 | 행 | 빈 날 | 중복 | 0 가격 | 고가<저가 | 멈춘 봉 | 큰 꼬리(확인 필요) |", "|---|---|---|---|---|---|---|---|"]
     for t, d in rep["data"].items():
         out = "N/A" if d.get("range_outliers") is None else d["range_outliers"]
@@ -359,7 +411,8 @@ def to_md(rep: dict, label: str) -> str:
         n = r["trades"]["n"]
         word = "합격" if passed else (f"판단 보류 (거래 {MIN_TRADES} 미만)" if n < MIN_TRADES else "탈락")
         L.append(f"- **{k[:2]}: {word}** — " + ", ".join(f"{name} {'✅' if v else '❌'}" for name, v in r["verdict"]))
-    L += ["", "·".join(str(x) for x in LEVERAGES[1:]) + "배는 기록용 (판정 안 함, 실전 제안 안 함)."]
+    L += ["", "·".join(str(x) for x in LEVERAGES[1:]) + "배는 기록용 (판정 안 함, 실전 제안 안 함).",
+          "H3 의 거래당 기대값·승률은 그 거래에 넣은 금액 기준이다 (자산 전체 기준 아님)."]
     return "\n".join(L) + "\n"
 
 

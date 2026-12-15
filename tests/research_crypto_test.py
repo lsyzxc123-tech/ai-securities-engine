@@ -154,5 +154,29 @@ _md = C.to_md(dict(period=("2024-01-01", "2024-01-08"), data={"X": C.data_check(
                    bench_comb=dict(total=0.0, cagr=0.0, mdd=0.0, calmar=0.0)), "시험")
 ok("멈춘 봉" in _md and "| 2 | N/A |" in _md, "보고서에 멈춘 봉·큰 꼬리 칸 (문턱 없으면 N/A)")
 
+# 14) H3 (두 번째 사전 등록) 실행 방식: 손절·익절 없이 신호로만 청산, 진입 때 일부만 넣기. 값은 시험용 가짜 값
+df = frame([
+    (100, 101, 99, 100, 90, 5),
+    (100, 125, 85, 110, 90, 5),     # 첫 등록이면 손절(90)에 닿는 날 — H3 는 그대로 보유
+    (110, 111, 109, 110, 120, 5),   # 종가 < sma → 다음 날 시가 청산
+    (110, 111, 109, 110, 120, 5),
+])
+half = pd.Series(0.5, index=df.index)
+r3 = C.run_sleeve(df, "2024-01-02", END, 1, False, stops=False, frac=half)
+ok(len(r3.trades) == 1 and r3.trades[0].reason == "신호 바뀜" and r3.trades[0].exit == 110, "H3: 손절·익절 없이 신호로만 청산")
+_g = 1.1 - COST - 1.1 * COST - (110 / 100) * C.FUNDING_DAY * 2
+ok(abs(r3.equity.iloc[-1] - (0.5 + 0.5 * _g)) < 1e-12, "H3: 절반만 넣으면 나머지는 현금 (비용·펀딩은 넣은 금액에만)")
+r1 = C.run_sleeve(df, "2024-01-02", END, 1, False)
+r1b = C.run_sleeve(df, "2024-01-02", END, 1, False, stops=True, frac=pd.Series(1.0, index=df.index))
+ok(r1.trades[0].reason == "손절" and r1.equity.equals(r1b.equity), "기본값이면 첫 등록 동작 그대로 (비율 1 = 전액)")
+nanf = pd.Series(float("nan"), index=df.index)
+ok(len(C.run_sleeve(df, "2024-01-02", END, 1, False, stops=False, frac=nanf).trades) == 0, "H3: 비율 계산 못 하면 진입 안 함")
+_c2 = dict(sma_n=3, vol_target=0.5, vol_window=3, vol_annualize_days=365.0, max_frac=1.0)
+_px = pd.DataFrame({"Close": [100, 110, 99, 108.9, 98.01, 107.811]}, index=pd.date_range("2024-01-01", periods=6, freq="D"))
+_f = C.entry_fraction(_px, _c2)
+ok(_f.iloc[:3].isna().all() and 0 < _f.iloc[-1] < 1 and (C.entry_fraction(_px * 1.0, dict(_c2, vol_target=99.0)).dropna() == 1.0).all(),
+   "H3: 변동성 클수록 덜 넣고 상한은 1, 자료 부족이면 NaN")
+ok(C._load_c2(Path("없는_파일.json")) is None, "H3 값 파일 없으면 건너뜀")
+
 print(f"\n실패 {len(FAILS)}건" if FAILS else "\n전부 통과")
 sys.exit(1 if FAILS else 0)
