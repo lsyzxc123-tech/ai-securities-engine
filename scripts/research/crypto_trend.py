@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOLDOUT_REPORT_GLOB = "코인신호_R-C1_홀드아웃*.md"
 
 PARAMS = ROOT / "research" / "params" / "R-C1-1.json"
+QC_PARAMS = ROOT / "research" / "params" / "crypto_dataqc.json"   # 자료 점검 문턱 (보고용, 없어도 됨)
 
 
 def _load_params(path: Path = PARAMS) -> dict:
@@ -248,14 +249,39 @@ def verdict(strat: dict, bench: dict, ts: dict) -> list:
     ]
 
 
-def data_check(df: pd.DataFrame) -> dict:
+def _load_qc(path: Path | None = None) -> dict | None:
+    """자료 점검 문턱 값 (비공개 파일, 없으면 그 점검은 건너뜀 — 판정에는 쓰지 않는 보고용)."""
+    try:
+        q = json.loads((path or QC_PARAMS).read_text(encoding="utf-8"))
+        return dict(range_window=int(q["range_window"]), range_mult=float(q["range_mult"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def data_check(df: pd.DataFrame, qc: dict | None = None) -> dict:
+    """자료 점검 (세기만 한다 — 고치거나 빼지 않고, 판정 기준에도 안 들어간다).
+
+    stale_bars: 시가·고가·저가·종가가 모두 같은 봉 또는 앞 봉과 네 값이 똑같은 봉 (시세가 멈춘 자료 의심).
+    range_outliers: 봉 폭(고가−저가)/종가 가 앞선 봉들 폭 중앙값의 몇 배를 넘는 봉 (가짜 꼬리 의심, 사람이 확인).
+                    문턱 값(qc)이 없으면 None — 0 으로 치지 않는다.
+    """
     full = pd.date_range(df.index.min(), df.index.max(), freq="D")
+    ohlc = df[["Open", "High", "Low", "Close"]]
+    flat = ohlc.nunique(axis=1) == 1
+    same_as_prev = (ohlc == ohlc.shift(1)).all(axis=1)
+    outliers = None
+    if qc:
+        rng = (df["High"] - df["Low"]) / df["Close"]
+        base = rng.shift(1).rolling(qc["range_window"]).median()
+        outliers = int((rng > base * qc["range_mult"]).sum())
     return dict(
         rows=len(df),
         missing_days=int(len(full.difference(df.index))),
         dup_days=int(df.index.duplicated().sum()),
-        zero_price=int(((df[["Open", "High", "Low", "Close"]] <= 0).any(axis=1)).sum()),
+        zero_price=int(((ohlc <= 0).any(axis=1)).sum()),
         high_lt_low=int((df["High"] < df["Low"]).sum()),
+        stale_bars=int((flat | same_as_prev).sum()),
+        range_outliers=outliers,
     )
 
 
@@ -277,7 +303,8 @@ def evaluate(prices: dict, start: str, end: str) -> dict:
     ind = {t: add_indicators(d) for t, d in prices.items()}
     bh = {t: buy_hold(ind[t], start, end) for t in ind}
     bh_comb = (0.5 * bh[TICKERS[0]] + 0.5 * bh[TICKERS[1]]).dropna()
-    rep = dict(period=(start, end), data={t: data_check(prices[t]) for t in prices},
+    qc = _load_qc()
+    rep = dict(period=(start, end), data={t: data_check(prices[t], qc) for t in prices},
                bench={t: metrics(bh[t]) for t in bh}, bench_comb=metrics(bh_comb), runs={})
     for name, short in (("H1", False), ("H2", True)):
         for L in LEVERAGES:
@@ -308,9 +335,12 @@ def to_md(rep: dict, label: str) -> str:
     s, e = rep["period"]
     L = [f"# 코인 신호 R-C1 — {label} ({s} ~ {e})", "",
          "사전 등록: research/prereg/R-C1-1.md. 생존·선택 편향 있음 (지금 1·2등 코인만).", "",
-         "## 자료 점검", "| 코인 | 행 | 빈 날 | 중복 | 0 가격 | 고가<저가 |", "|---|---|---|---|---|---|"]
+         "## 자료 점검", "| 코인 | 행 | 빈 날 | 중복 | 0 가격 | 고가<저가 | 멈춘 봉 | 큰 꼬리(확인 필요) |", "|---|---|---|---|---|---|---|---|"]
     for t, d in rep["data"].items():
-        L.append(f"| {t} | {d['rows']} | {d['missing_days']} | {d['dup_days']} | {d['zero_price']} | {d['high_lt_low']} |")
+        out = "N/A" if d.get("range_outliers") is None else d["range_outliers"]
+        L.append(f"| {t} | {d['rows']} | {d['missing_days']} | {d['dup_days']} | {d['zero_price']} | {d['high_lt_low']} | "
+                 f"{d.get('stale_bars', 'N/A')} | {out} |")
+    L += ["", "멈춘 봉·큰 꼬리는 세기만 한다 (자료를 고치거나 빼지 않음, 판정 기준 아님). 0 이 아니면 다른 자료원과 눈으로 대조."]
     L += ["", "## 단순 보유 (1배)", "| 대상 | 총수익 | CAGR | MDD | Calmar |", "|---|---|---|---|---|"]
     for t, m in list(rep["bench"].items()) + [("50:50", rep["bench_comb"])]:
         L.append(f"| {t} | {pct(m['total'])} | {pct(m['cagr'])} | {pct(m['mdd'])} | {num(m['calmar'])} |")

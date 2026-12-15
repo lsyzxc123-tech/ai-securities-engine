@@ -138,5 +138,21 @@ ok((C.SMA_N, C.ATR_N, C.STOP_ATR, C.TP_ATR, C.FEE, C.SLIP, C.FUNDING_DAY, C.MAIN
     P["mdd_ratio"], P["min_trades"]), "사전 등록 값 그대로 (비공개 파일)")
 ok(C.PERIODS == {k: tuple(v) for k, v in P["periods"].items()} and C.LEVERAGES[0] == 1, "기간 그대로 · 판정은 1배")
 
+# 13) 자료 점검: 멈춘 봉·큰 꼬리를 센다 (세기만 — 판정·자료는 그대로). 문턱 값이 없으면 큰 꼬리는 None (0 으로 치지 않음)
+_idx = pd.date_range("2024-01-01", periods=8, freq="D")
+_c = [100.0 + k for k in range(8)]
+_q = pd.DataFrame({"Open": _c, "High": [x + 2 for x in _c], "Low": [x - 2 for x in _c], "Close": _c}, index=_idx)
+_q.iloc[3] = [100, 100, 100, 100]          # 네 값이 같은 봉
+_q.iloc[5] = _q.iloc[4]                    # 앞 봉과 똑같은 봉
+_q.iloc[7, _q.columns.get_loc("Low")] = 60.0   # 가짜 꼬리
+_dc = C.data_check(_q)
+ok(_dc["stale_bars"] == 2 and _dc["range_outliers"] is None, "자료 점검: 멈춘 봉 2 · 문턱 없으면 큰 꼬리 None")
+_dc = C.data_check(_q, dict(range_window=3, range_mult=5.0))
+ok(_dc["range_outliers"] == 1 and _dc["missing_days"] == 0, "자료 점검: 큰 꼬리 1")
+ok(C._load_qc(Path("없는_파일.json")) is None, "자료 점검 문턱 파일 없으면 건너뜀")
+_md = C.to_md(dict(period=("2024-01-01", "2024-01-08"), data={"X": C.data_check(_q)}, bench={}, runs={},
+                   bench_comb=dict(total=0.0, cagr=0.0, mdd=0.0, calmar=0.0)), "시험")
+ok("멈춘 봉" in _md and "| 2 | N/A |" in _md, "보고서에 멈춘 봉·큰 꼬리 칸 (문턱 없으면 N/A)")
+
 print(f"\n실패 {len(FAILS)}건" if FAILS else "\n전부 통과")
 sys.exit(1 if FAILS else 0)
