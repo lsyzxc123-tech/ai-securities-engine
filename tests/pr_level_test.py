@@ -128,9 +128,9 @@ run("진화 엔진 판정 기준 수정", [ch("docs/research/진화엔진_기준
 run("승격 심사 기준 문서 추가", [ch("docs/promotion-rules.md", "A", added=["x"])], want_level=4, want_ok=False)
 run("과거 재현 공식 구간 수정", [ch("ops/replay_registry.json", added=["x"])], want_level=4, want_ok=False)
 
-# ── 재점검 동결 (2026-11-26, 2026-12-01 보완 8 로 12-19 까지 연장): 단계는 그대로, 자동 머지만 막음 ──
+# ── 재점검 동결 (2026-11-26, 2026-12-01 보완 8 로 12-19 까지 연장, 4차 재점검으로 다시 연장): 단계는 그대로, 자동 머지만 막음 ──
 IN_CHECK = date(2026, 12, 1)
-AFTER_CHECK = date(2026, 12, 20)
+AFTER_CHECK = date(2027, 1, 7)
 run("동결: 애널리스트 지침 수정 (점검 기간)", [ch("agents/news-v1.md", added=["x"])], today=IN_CHECK,
     want_level=3, want_ok=False)
 run("동결: 3차 판정일 12-19 당일도 막힘", [ch("agents/news-v1.md", added=["x"])], today=date(2026, 12, 19),
@@ -138,9 +138,9 @@ run("동결: 3차 판정일 12-19 당일도 막힘", [ch("agents/news-v1.md", ad
 run("동결: 새 프롬프트 파일 추가도 막힘", [ch("prompts/debate_bull.md", "A", added=["x"])], today=IN_CHECK,
     want_level=3, want_ok=False)
 run("동결: 분석 종목 목록 수정", [ch("firm/universe.txt", added=["TSLA"])], today=IN_CHECK, want_level=3, want_ok=False)
-run("동결 풀림: 12-20 부터 애널리스트 지침은 원래 단계대로", [ch("agents/news-v1.md", added=["x"])], today=AFTER_CHECK,
+run("동결 풀림: 4차 판정일 다음 날부터 애널리스트 지침은 원래 단계대로", [ch("agents/news-v1.md", added=["x"])], today=AFTER_CHECK,
     want_level=3, want_ok=True)
-run("동결 풀림: 12-20 부터 분석 종목 목록", [ch("firm/universe.txt", added=["TSLA"])], today=AFTER_CHECK,
+run("동결 풀림: 4차 판정일 다음 날부터 분석 종목 목록", [ch("firm/universe.txt", added=["TSLA"])], today=AFTER_CHECK,
     want_level=3, want_ok=True)
 run("동결 밖 파일은 그대로 (점검 기간)", [ch("scripts/dashboard.py", added=["x"])], today=IN_CHECK,
     want_level=3, want_ok=True)
