@@ -888,6 +888,25 @@ def _():
     assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
 
 
+@case("실행 기록 저장소 이름: 엔진에서 돌면 부서도 '<부서>-engine' 을 봄, 청구 분 추정용 api_repo 는 그대로 (home_repo.runs_repo)")
+def _():
+    import home_repo as H
+    old = os.environ.get("GITHUB_REPOSITORY")
+    try:
+        os.environ["GITHUB_REPOSITORY"] = "o/ai-securities-engine"
+        assert [H.runs_repo(r) for r in ("ai-securities", "chart-ai", "chart-ai-engine")] == ["ai-securities-engine", "chart-ai-engine", "chart-ai-engine"]
+        assert H.api_repo("chart-ai") == "chart-ai"
+        os.environ["GITHUB_REPOSITORY"] = "o/ai-securities"
+        assert [H.runs_repo(r) for r in ("ai-securities", "chart-ai")] == ["ai-securities", "chart-ai"]
+        os.environ.pop("GITHUB_REPOSITORY")
+        assert H.runs_repo("swing-lab") == "swing-lab"
+    finally:
+        if old is None:
+            os.environ.pop("GITHUB_REPOSITORY", None)
+        else:
+            os.environ["GITHUB_REPOSITORY"] = old
+
+
 ok = all(r[1] for r in results)
 for name, good, msg in results:
     print(("✅ " if good else "❌ ") + name + (f" — {msg}" if msg else ""))
