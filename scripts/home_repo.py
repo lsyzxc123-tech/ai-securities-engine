@@ -12,13 +12,20 @@ HOME = "ai-securities"
 
 def api_repo(repo: str) -> str:
     """Actions 실행 기록을 읽을 저장소 이름. 본사(HOME)는 지금 워크플로가 도는 저장소."""
+    if repo != HOME:
+        return repo
+    cur = os.environ.get("GITHUB_REPOSITORY", "")
+    return cur.split("/", 1)[1] if "/" in cur else repo
+
+
+def runs_repo(repo: str) -> str:
+    """Actions '실행 기록'(실패 집계)을 읽을 저장소 이름. 엔진에서 돌면 부서 실행도 '<부서>-engine' 공개 저장소에서 돈다 (2026-12-02 분리 뒤 비공개 쪽 Actions 는 꺼짐).
+    옛 이름을 그대로 보면 실행 0건 → 실패를 못 보거나 0건으로 오인한다. 청구 분 추정(actions_usage_watch)은 비공개 저장소가 대상이라 api_repo 를 그대로 쓴다."""
     cur = os.environ.get("GITHUB_REPOSITORY", "")
     name = cur.split("/", 1)[1] if "/" in cur else ""
-    if repo != HOME:
-        # 부서 저장소도 2026-12-02 분리 뒤로는 실행이 '<부서>-engine' 공개 저장소에서 돈다 (비공개 쪽 Actions 는 꺼짐).
-        # 엔진에서 돌 때 옛 이름을 그대로 보면 실행 0건 → 실패 0건으로 잘못 보인다.
-        return f"{repo}-engine" if name.endswith("-engine") and not repo.endswith("-engine") else repo
-    return name or repo
+    if repo == HOME:
+        return name or repo
+    return f"{repo}-engine" if name.endswith("-engine") and not repo.endswith("-engine") else repo
 
 
 def state_repository() -> str:

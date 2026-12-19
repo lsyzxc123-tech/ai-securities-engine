@@ -22,7 +22,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 import gate as G  # noqa: E402
-from home_repo import api_repo  # noqa: E402
+from home_repo import runs_repo  # noqa: E402
 import market_calendar as MC  # noqa: E402
 import weekly_summary as W  # noqa: E402
 
@@ -49,7 +49,7 @@ def run_failures(start: str, end: str) -> tuple[list[str], list[str], list[str]]
             continue
         try:
             q = urllib.parse.urlencode({"per_page": 100, "created": f"{start}..{(pd.Timestamp(end) + pd.Timedelta(days=1)):%Y-%m-%d}"})
-            runs = gh_get(f"https://api.github.com/repos/{owner}/{api_repo(repo)}/actions/runs?{q}", token).get("workflow_runs", [])
+            runs = gh_get(f"https://api.github.com/repos/{owner}/{runs_repo(repo)}/actions/runs?{q}", token).get("workflow_runs", [])
         except Exception:
             unknown.append(repo)
             continue
