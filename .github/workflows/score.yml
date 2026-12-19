@@ -98,6 +98,17 @@ jobs:
           path: depts/earnings-ai
           persist-credentials: false
 
+      - name: earnings-ai 가져오기 다시 시도 (첫 시도가 실패한 경우만)
+        if: steps.get_earnings.outcome == 'failure'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/earnings-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/earnings-ai
+          persist-credentials: false
+          clean: true
+
       - name: swing-lab 가져오기 (읽기 전용)
         id: get_swing
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -108,6 +119,17 @@ jobs:
           path: depts/swing-lab
           persist-credentials: false
 
+      - name: swing-lab 가져오기 다시 시도 (첫 시도가 실패한 경우만)
+        if: steps.get_swing.outcome == 'failure'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/swing-lab
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/swing-lab
+          persist-credentials: false
+          clean: true
+
       - name: chart-ai 가져오기 (읽기 전용)
         id: get_chart
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -117,6 +139,17 @@ jobs:
           token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
           path: depts/chart-ai
           persist-credentials: false
+
+      - name: chart-ai 가져오기 다시 시도 (첫 시도가 실패한 경우만)
+        if: steps.get_chart.outcome == 'failure'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        continue-on-error: true
+        with:
+          repository: ${{ github.repository_owner }}/chart-ai
+          token: ${{ secrets.DEPT_READ_TOKEN || github.token }}
+          path: depts/chart-ai
+          persist-credentials: false
+          clean: true
 
       - name: 부서 결과 변환 (earnings-ai·chart-ai·swing-lab → 공통 후보)
         id: adapters

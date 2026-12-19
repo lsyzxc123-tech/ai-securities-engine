@@ -131,8 +131,11 @@ def main() -> None:
     problems = []
     for dept, repo, fn in [("earnings-ai", "earnings-ai", earnings_ai), ("chart-ai", "chart-ai", chart_ai),
                            ("chart-rules", "chart-ai", chart_rules), ("swing-lab", "swing-lab", swing_lab)]:
-        if not (ROOT / repo).exists():
-            print(f"{dept}: 저장소를 가져오지 못함 — 건너뜀 (토큰 권한 확인)")
+        # 폴더가 없거나, 폴더만 있고 .git 밖에 아무 파일도 없으면 가져오기(checkout)가 실패한 것이다
+        # (checkout 이 실패해도 빈 폴더를 남긴다 — 2026-12-16 실제 사례). 파일 없음 오류와 구분해 원인을 로그에 남긴다.
+        src = ROOT / repo
+        if not src.exists() or not any(p.name != ".git" for p in src.iterdir()):
+            print(f"{dept}: 저장소를 가져오지 못함 — 건너뜀 (가져오기 실패 또는 빈 폴더, 토큰 권한·GitHub 상태 확인)")
             problems.append(dept)
             continue
         try:
