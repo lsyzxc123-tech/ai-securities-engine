@@ -67,7 +67,7 @@ jobs:
       - name: 섀도 매일 기록
         if: steps.any.outputs.n != '0'
         run: |
-          pip install -r requirements.txt
+          pip install -r .engine/requirements.txt
           if [ -f depts/chart-ai/requirements.txt ]; then pip install -r depts/chart-ai/requirements.txt; fi
           python3 scripts/autoloop/research.py shadow-daily
       - name: 실행 기록 저장 (비공개 저장소 actions-logs 가지)

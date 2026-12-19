@@ -59,7 +59,7 @@ jobs:
           python-version: "3.12"
 
       - name: 라이브러리 설치
-        run: pip install pandas pyyaml yfinance
+        run: pip install -r .engine/requirements.txt
 
       - name: 장부 ↔ 원본 시세 대조
         env:

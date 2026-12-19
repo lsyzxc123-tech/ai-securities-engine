@@ -43,7 +43,7 @@ jobs:
           python-version: "3.12"
 
       - name: 라이브러리 설치
-        run: pip install -r requirements.txt
+        run: pip install -r .engine/requirements.txt
 
       - name: 과거 리허설 (게이트 적용 / 미적용 / SPY 비교)
         run: python scripts/rehearsal.py
