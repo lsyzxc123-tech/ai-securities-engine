@@ -7,9 +7,13 @@ S0 현재(고정) · A 최소 비중 · B 표본 보정(축소 추정) · C B + 
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import engine_params as EP  # noqa: E402  (못 읽으면 실행을 멈춤)
 
 DEPTS = ["earnings-ai", "analyst-desk", "swing-lab", "chart-rules", "chart-ai"]
 S0 = {"earnings-ai": 0.5, "analyst-desk": 0.5, "swing-lab": 0.0, "chart-rules": 0.0, "chart-ai": 0.0}
@@ -17,8 +21,9 @@ A = {"earnings-ai": 0.35, "analyst-desk": 0.35, "swing-lab": 0.10, "chart-rules"
 K = 20            # 표본 보정 강도 (신호일)
 CAP = 0.15        # C: 주간 변화폭 상한
 LAG = 11          # 영업일: ex_10 이 알려지는 시점
-MIN_COMPOSITE, TOP_N, H = 0.3, 5, 10
-MIN_DAYS = 20     # 이 미만이면 '표본 부족, 판단 보류'
+# 합성 점수 문턱·상위 개수·보유 기간·판단 보류 표본은 비공개 firm/engine_params.yaml `research.weight_sim` (사전 등록 원문 그대로)
+MIN_COMPOSITE, TOP_N, H = (EP.param("research", "weight_sim", k) for k in ("min_composite", "top_n", "h"))
+MIN_DAYS = EP.param("research", "weight_sim", "min_days")     # 이 미만이면 '표본 부족, 판단 보류'
 
 
 def norm(w: dict) -> dict:
