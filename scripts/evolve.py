@@ -15,13 +15,18 @@
           (제안) 새 부서·자산군처럼 코드가 필요한 분열은 Issue로만 올림 (사용자 승인)
 
 쓰는 파일: agents/(지침·등록부), reports/진화일지.md — 규칙(firm/limits.yaml)과 코드는 읽기만 한다.
+
+기록만 모드: 애널리스트 지침 동결 기간(비공개 저장소 ops/level4_paths.txt 의 freeze_path, KST)에는
+  승격·퇴출·변이·분열을 진화일지에 '제안'으로만 적고 agents/(지침·등록부)는 쓰지 않는다. AI 호출도 하지 않는다.
+  동결 목록을 못 읽으면 안전 쪽(기록만)으로 둔다. 동결 날짜가 지나면 저절로 원래대로 돈다.
 """
 import json
 import re
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yaml
@@ -35,6 +40,8 @@ MUTATOR = Path("prompts/mutator.md")
 FISSION = Path("prompts/fission.md")
 JOURNAL = Path("reports/진화일지.md")
 ISSUE = Path("reports/issue_body.md")
+LEVEL4 = Path("ops/level4_paths.txt")
+FROZEN_PROBE = "agents/x-v1.md"     # 이 경로가 동결 목록에 걸리면 애널리스트 지침 동결로 본다
 NAN = float("nan")
 GUARD_N_REG, GUARD_M_REG = 30, 10   # docs/research/진화엔진_기준.md 3절 국면 하나 기준
 
@@ -182,8 +189,21 @@ def guard_ok(g: dict, aid: str) -> tuple[bool, str]:
     return True, ""
 
 
+def record_only(today_kst: date, path: Path = LEVEL4) -> tuple[bool, str]:
+    """애널리스트 지침 동결 기간이면 (True, 이유). 동결 목록을 못 읽으면 안전 쪽(기록만)."""
+    try:
+        import pr_level
+        rules = pr_level.parse_rules(path.read_text(encoding="utf-8"))
+        ends = [until for until, pat in rules.get("freeze_path", []) if re.search(pat, FROZEN_PROBE)]
+    except Exception as e:  # noqa: BLE001
+        return True, f"동결 목록을 못 읽음 ({type(e).__name__})"
+    live = [u for u in ends if today_kst <= u]
+    return (True, f"애널리스트 지침 동결 {max(live)} (KST)까지") if live else (False, "")
+
+
 def main() -> None:
     today = date.today()
+    shadow, shadow_why = record_only(datetime.now(ZoneInfo("Asia/Seoul")).date())
     limits = yaml.safe_load(LIMITS.read_text(encoding="utf-8"))
     ev, ai = limits["evolution"], limits["ai"]
     k, h = ev["picks_per_agent"], ev["horizon"]
@@ -278,6 +298,9 @@ def main() -> None:
         if not need:
             decisions.append(f"변이 보류: 섀도 자리가 없거나, 표본 {ev['min_picks']}건 이상인 정규가 없음")
         for parent in need[: ev["mutations_per_week"]]:
+            if shadow:   # 기록만: 지침을 새로 쓰지 않고 AI 도 부르지 않는다
+                decisions.append(f"변이 후보: {parent['family']} 계열 (부모 {parent['id']}) — 투입 안 함")
+                continue
             try:
                 msg, idea = mutate(parent, reg, st, ai, today)
                 decisions.append(msg)
@@ -286,12 +309,19 @@ def main() -> None:
                 decisions.append(f"변이 실패 ({parent['family']}): {type(e).__name__}: {e}")
 
         # 자동 분열 (새 스타일 계열)
-        try:
-            decisions.append(try_fission(reg, st, ev, ai, today))
-        except Exception as e:
-            decisions.append(f"분열 실패: {type(e).__name__}: {e}")
+        if shadow:
+            decisions.append("분열: 기록만 모드라 이번 주는 검토하지 않음")
+        else:
+            try:
+                decisions.append(try_fission(reg, st, ev, ai, today))
+            except Exception as e:
+                decisions.append(f"분열 실패: {type(e).__name__}: {e}")
 
-    REG.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+    if shadow:   # 등록부·지침은 그대로 둔다. 아래 결정은 제안으로만 남는다
+        log.insert(2, f"**기록만 모드 ({shadow_why}) — 아래 결정은 제안이다. 등록부·지침에 반영하지 않았다.**")
+        log.insert(3, "")
+    else:
+        REG.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
     entry = [*log, *[f"- **{d}**" for d in decisions]]
     JOURNAL.parent.mkdir(parents=True, exist_ok=True)
     if fission:

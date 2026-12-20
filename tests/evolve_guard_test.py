@@ -38,6 +38,75 @@ try:
 finally:
     EVO.Path = real
 
+# 기록만 모드 (애널리스트 지침 동결 기간) — 임시 폴더, 가짜 자료, AI 호출 없음
+import json  # noqa: E402
+import os  # noqa: E402
+import tempfile  # noqa: E402
+from datetime import date, timedelta  # noqa: E402
+
+import pandas as pd  # noqa: E402
+
+with tempfile.TemporaryDirectory() as td:
+    lv = real(td) / "level4.txt"
+    lv.write_text("freeze_path 2099-01-01 ^agents/.*\\.md$\n", encoding="utf-8")
+    check("동결 중 → 기록만", EVO.record_only(date(2026, 1, 1), lv)[0])
+    check("동결 마지막 날도 기록만", EVO.record_only(date(2099, 1, 1), lv)[0])
+    check("동결 다음 날 → 원래대로", not EVO.record_only(date(2099, 1, 2), lv)[0])
+    lv.write_text("freeze_path 2099-01-01 ^prompts/.*\\.md$\n", encoding="utf-8")
+    check("다른 경로만 동결 → 원래대로", not EVO.record_only(date(2026, 1, 1), lv)[0])
+    check("동결 목록 없음 → 안전 쪽(기록만)", EVO.record_only(date(2026, 1, 1), real(td) / "none.txt")[0])
+    lv.write_text("freeze_path 날짜아님 ^agents/\n", encoding="utf-8")
+    check("동결 목록 깨짐 → 안전 쪽(기록만)", EVO.record_only(date(2026, 1, 1), lv)[0])
+
+
+def run_meeting(freeze_until: str) -> dict:
+    """정규 1명(표본 충분, 섀도 없음 → 변이 대상)인 가짜 저장소에서 회의 1회. 반환: 결과 요약."""
+    here, calls = os.getcwd(), []
+    with tempfile.TemporaryDirectory() as td:
+        root = real(td)
+        for d in ("agents", "ledger", "firm", "prompts", "reports", "ops"):
+            (root / d).mkdir()
+        (root / "firm/limits.yaml").write_text((REPO / "firm/limits.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+        (root / "ops/level4_paths.txt").write_text(f"freeze_path {freeze_until} ^agents/.*\\.md$\n", encoding="utf-8")
+        (root / "prompts/mutator.md").write_text("변이 지침", encoding="utf-8")
+        (root / "agents/a-v1.md").write_text("부모 지침\n", encoding="utf-8")
+        reg = {"agents": [{"id": "a-v1", "file": "agents/a-v1.md", "style": "s", "status": "incumbent",
+                           "parent": None, "created": "2020-01-01", "family": "a"}], "fission_log": []}
+        (root / "agents/registry.json").write_text(json.dumps(reg), encoding="utf-8")
+        days = pd.bdate_range(end=date.today() - timedelta(days=20), periods=40)
+        rows = [{"date": d.strftime("%Y-%m-%d"), "dept": "a-v1", "ticker": f"T{i}", "score": 50 + i,
+                 "ret_5": 0, "ex_5": 0, "ret_10": 0, "ex_10": -1.0 + 0.01 * i, "ret_20": 0, "ex_20": 0}
+                for d in days for i in range(5)]
+        pd.DataFrame(rows).to_csv(root / "ledger/agent_scores.csv", index=False)
+        before = (root / "agents/registry.json").read_text(encoding="utf-8")
+        old_call, old_guard = EVO.call, EVO.league_guard
+        EVO.league_guard = lambda: {}     # 리그 계산은 위에서 따로 시험 (여기선 가짜 저장소라 자료 없음)
+
+        def fake_call(*a, **k):
+            calls.append(a)
+            return json.dumps({"prompt": "새 지침 " * 30, "style": "s2", "change_summary": "c", "fission_idea": ""})
+        EVO.call = fake_call
+        os.chdir(root)
+        try:
+            EVO.main()
+            return {"calls": len(calls), "reg_same": (root / "agents/registry.json").read_text(encoding="utf-8") == before,
+                    "files": sorted(p.name for p in (root / "agents").iterdir()),
+                    "journal": (root / "reports/진화일지.md").read_text(encoding="utf-8")}
+        finally:
+            os.chdir(here)
+            EVO.call, EVO.league_guard = old_call, old_guard
+
+
+r = run_meeting("2099-01-01")
+check("기록만: AI 호출 0", r["calls"] == 0)
+check("기록만: 등록부 그대로", r["reg_same"])
+check("기록만: 새 지침 파일 없음", r["files"] == ["a-v1.md", "registry.json"])
+check("기록만: 진화일지에 모드 표시·변이 후보 제안", "기록만 모드" in r["journal"] and "변이 후보: a 계열" in r["journal"])
+check("기록만: 회의 제목 줄 유지 (중복 실행 가드가 읽음)", "주간 진화 회의" in r["journal"])
+r = run_meeting("2000-01-01")
+check("동결 끝난 뒤: 원래대로 변이 투입 (지침 파일·등록부 반영)", r["calls"] >= 1 and "a-v2.md" in r["files"] and not r["reg_same"])
+check("동결 끝난 뒤: 기록만 표시 없음", "기록만 모드" not in r["journal"])
+
 # 주간 요약 리그 줄 (실제 저장소 기록을 읽기만)
 lines = W.league_section()
 check("리그 제목 줄", lines[0].startswith("📊"))
