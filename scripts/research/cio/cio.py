@@ -8,6 +8,11 @@ import math
 
 import numpy as np
 import pandas as pd
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import engine_params as EP  # noqa: E402  (못 읽으면 실행을 멈춤)
 
 COST, H, K = 0.20, 10, 5
 KAPPA = 0.25
@@ -15,7 +20,8 @@ DRAWS = 4000
 SEED = 20261124
 VIX_LOW, VIX_HIGH = 15.0, 25.0
 OFFICIAL_FROM = "2026-11-25"
-MIN_DAYS, MIN_PICKS = 20, 50
+MIN_PICKS = 50
+MIN_DAYS = EP.param("research", "cio", "min_days")   # 판단 표본 기준: 비공개 firm/engine_params.yaml `research.cio` (사전 등록 원문 그대로)
 BOOT, BLOCK = 2000, 5
 MDD_MULT = 2.5
 NA = "미확인"
