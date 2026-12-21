@@ -876,6 +876,12 @@ def _():
     assert any("보유 기간 중 실적 발표 (12-08)" in f for f in fails), fails
 
 
+@case("가상 장부 경계 입력 시험 묶음 (tests/ledger_edge_test.py — 빈 장부·휴장일·수량 0·음수 가격·결측 시세·장부 산술, 가짜 시세, 인터넷·AI 없음)")
+def _():
+    p = subprocess.run([sys.executable, str(REPO / "tests/ledger_edge_test.py")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout[-800:] + p.stderr[-800:]
+
+
 @case("R-020-1 표본 충분성 표 시험 묶음 (tests/research_sufficiency_test.py — 손 계산 값 대조, 인터넷·AI 없음)")
 def _():
     p = subprocess.run([sys.executable, str(REPO / "tests/research_sufficiency_test.py")], capture_output=True, text=True)
