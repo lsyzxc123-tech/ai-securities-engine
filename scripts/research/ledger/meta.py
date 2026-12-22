@@ -8,6 +8,11 @@ import math
 
 import numpy as np
 import pandas as pd
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import engine_params as EP  # noqa: E402  (못 읽으면 실행을 멈춤)
 
 FEATURES = ["f_ret_5", "f_ret_20", "f_ret_60", "f_rs_20", "f_rsi14", "f_dist_ma50", "f_dist_ma200", "f_off_52w_high",
             "f_rvol", "f_atr_pct", "n_depts", "analyst_max", "tm_p_target", "tm_p_stop", "tm_ev_R"]
@@ -15,7 +20,8 @@ LAM = 1.0
 MIN_TRAIN, MIN_POS = 100, 20
 K, EMBARGO = 5, 10
 OFFICIAL_FROM = "2026-11-25"
-MIN_N, MIN_DAYS = 50, 20
+MIN_N = 50
+MIN_DAYS = EP.param("research", "ledger_meta", "min_days")   # 판단 표본 기준: 비공개 firm/engine_params.yaml `research.ledger_meta` (사전 등록 원문 그대로)
 BOOT, BLOCK, SEED = 2000, 5, 20261124
 
 

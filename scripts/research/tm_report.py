@@ -8,12 +8,18 @@ import hashlib
 from statistics import mean, stdev
 
 import numpy as np
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import engine_params as EP  # noqa: E402  (못 읽으면 실행을 멈춤)
 
 MIN_SCORED = 20                 # 채점이 이보다 적으면 Brier·보정표·실제 평균 R 은 N/A
 MIN_JUDGE = 50                  # 그룹별 채점 완료가 이보다 적으면 '판단 보류' (방법 5-1절 — 바꾸려면 사용자 승인)
 FULL_JUDGE = 100                # (b) 차이가 양수지만 2×SE 미만일 때: 두 그룹 모두 이 건수 전에는 '판단 보류', 이후 '기준 미충족'
 N_BOOT, BOOT_SEED = 10_000, 20261113   # 다시 뽑기 횟수·고정 seed
-MIN_DAYS, FULL_DAYS = 20, 40    # 판정에 필요한 서로 다른 신호일 수: 50건 규칙과 함께 20일, 100건 규칙과 함께 40일
+FULL_DAYS = 40  # 판정에 필요한 서로 다른 신호일 수: 50건 규칙과 함께 20일, 100건 규칙과 함께 40일
+MIN_DAYS = EP.param("research", "tm_report", "min_days")   # 판단 표본 기준: 비공개 firm/engine_params.yaml `research.tm_report` (사전 등록 원문 그대로)
 DAY_BLOCK = 5                   # 다시 뽑기 블록 길이 (연속 신호일). 보유 기간이 겹치는 이웃 날짜를 묶음째 뽑기 위함
 MET, NOT_MET, HOLD = "기준 충족", "기준 미충족", "판단 보류"
 BINS = [(0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.0000001)]

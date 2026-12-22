@@ -16,11 +16,15 @@ from pathlib import Path
 
 import pandas as pd
 import yaml
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import engine_params as EP  # noqa: E402  (못 읽으면 실행을 멈춤)
 
 DEPTS = ["earnings-ai", "analyst-desk", "swing-lab", "chart-rules", "chart-ai"]
 LABEL = {"earnings-ai": "실적 발표 AI", "analyst-desk": "애널리스트 데스크", "swing-lab": "스크리너",
          "chart-rules": "차트 규칙", "chart-ai": "차트 AI"}
-MIN_DAYS = 20          # 사전 고정 기준의 N (ex_10 확정 신호일)
+MIN_DAYS = EP.param("research", "dept_board", "min_days")    # 사전 고정 기준의 N (ex_10 확정 신호일) — 값은 비공개 firm/engine_params.yaml `research.dept_board` (사전 등록 원문 그대로)
 HORIZONS = [5, 10, 20]
 
 

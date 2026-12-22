@@ -4,7 +4,7 @@
 같은 날 같은 부서 후보 중 A 점수 높은 k개 · B 후보 전체 동일 비중 · C 무작위 k개(1,000번)를 비교한다.
   k = min(5, n_d), n_d < 6 인 날은 뺀다. D_d = A 평균 − B 평균 (%p).
   공식 표본: 신호일 2026-12-01 이후, h = 10 채점이 끝난 날. 그 전 날짜는 '참고, 이미 본 자료'.
-  판정(earnings-ai, h = 10): 신호일 20일 이상 + A 종목 60건 이상일 때만. D_d 평균의 95% 구간
+  판정(earnings-ai, h = 10): 신호일 수·A 종목 수가 사전 등록 표본 기준(비공개 firm/engine_params.yaml) 이상일 때만. D_d 평균의 95% 구간
   (연속 5 신호일 블록 다시 뽑기 10,000번, 씨앗 0) 전체가 0 위면 '기준 충족', 아니면 '기준 미충족'.
 읽기: 채점 장부 scores.csv (읽기만)   쓰기: docs/research/점수순서_R-021-1.md, data/research/score_order.json
 AI 호출 없음, 비용 $0. 기록용 — 이 결과로 게이트 순서·비중·문턱을 바꾸지 않는다.
@@ -17,10 +17,14 @@ AI 호출 없음, 비용 $0. 기록용 — 이 결과로 게이트 순서·비�
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import engine_params as EP  # noqa: E402  (못 읽으면 실행을 멈춤)
 
 PRIMARY = "earnings-ai"
 RECORD_ONLY = ["analyst-desk", "chart-rules", "swing-lab"]
@@ -33,7 +37,8 @@ STUDIES = {
 }
 H_MAIN, H_EXTRA = 10, 5
 OFFICIAL_FROM = "2026-12-01"
-MIN_DAYS, MIN_PICKS = 20, 60
+# 판정 표본 기준은 비공개 firm/engine_params.yaml `research.score_order` (사전 등록 원문 그대로)
+MIN_DAYS, MIN_PICKS = EP.param("research", "score_order", "min_days"), EP.param("research", "score_order", "min_picks")
 N_RANDOM = 1000                 # C: 씨앗 0~999
 N_BOOT, BOOT_SEED, BLOCK = 10_000, 0, 5
 
