@@ -51,15 +51,24 @@ with tempfile.TemporaryDirectory() as td:
     lv.write_text("freeze_path 2099-01-01 ^agents/.*\\.md$\n", encoding="utf-8")
     check("동결 중 → 기록만", EVO.record_only(date(2026, 1, 1), lv)[0])
     check("동결 마지막 날도 기록만", EVO.record_only(date(2099, 1, 1), lv)[0])
-    check("동결 다음 날 → 원래대로", not EVO.record_only(date(2099, 1, 2), lv)[0])
+    ap = real(td) / "apply.txt"
+    ap.write_text("apply_until 2099-01-10  # 승인\n", encoding="utf-8")
+    check("동결 다음 날 + 승인 파일 → 원래대로", not EVO.record_only(date(2099, 1, 2), lv, ap)[0])
+    check("승인 날짜 마지막 날도 반영", not EVO.record_only(date(2099, 1, 10), lv, ap)[0])
+    check("승인 날짜 지남 → 제안만", EVO.record_only(date(2099, 1, 11), lv, ap)[0])
+    check("동결 다음 날 + 승인 파일 없음 → 제안만", EVO.record_only(date(2099, 1, 2), lv, real(td) / "no.txt")[0])
+    ap.write_text("apply_until 날짜아님\n", encoding="utf-8")
+    check("승인 파일 깨짐 → 제안만", EVO.record_only(date(2099, 1, 2), lv, ap)[0])
+    ap.write_text("apply_until 2099-01-10\n", encoding="utf-8")
+    check("동결 중이면 승인 파일이 있어도 기록만", EVO.record_only(date(2098, 12, 1), lv, ap)[0])
     lv.write_text("freeze_path 2099-01-01 ^prompts/.*\\.md$\n", encoding="utf-8")
-    check("다른 경로만 동결 → 원래대로", not EVO.record_only(date(2026, 1, 1), lv)[0])
+    check("다른 경로만 동결 + 승인 → 원래대로", not EVO.record_only(date(2026, 1, 1), lv, ap)[0])
     check("동결 목록 없음 → 안전 쪽(기록만)", EVO.record_only(date(2026, 1, 1), real(td) / "none.txt")[0])
     lv.write_text("freeze_path 날짜아님 ^agents/\n", encoding="utf-8")
     check("동결 목록 깨짐 → 안전 쪽(기록만)", EVO.record_only(date(2026, 1, 1), lv)[0])
 
 
-def run_meeting(freeze_until: str) -> dict:
+def run_meeting(freeze_until: str, approved: bool = True) -> dict:
     """정규 1명(표본 충분, 섀도 없음 → 변이 대상)인 가짜 저장소에서 회의 1회. 반환: 결과 요약."""
     here, calls = os.getcwd(), []
     with tempfile.TemporaryDirectory() as td:
@@ -68,6 +77,8 @@ def run_meeting(freeze_until: str) -> dict:
             (root / d).mkdir()
         (root / "firm/limits.yaml").write_text((REPO / "firm/limits.yaml").read_text(encoding="utf-8"), encoding="utf-8")
         (root / "ops/level4_paths.txt").write_text(f"freeze_path {freeze_until} ^agents/.*\\.md$\n", encoding="utf-8")
+        if approved:
+            (root / "ops/evolve_apply.txt").write_text("apply_until 2099-12-31\n", encoding="utf-8")
         (root / "prompts/mutator.md").write_text("변이 지침", encoding="utf-8")
         (root / "agents/a-v1.md").write_text("부모 지침\n", encoding="utf-8")
         reg = {"agents": [{"id": "a-v1", "file": "agents/a-v1.md", "style": "s", "status": "incumbent",
@@ -103,8 +114,11 @@ check("기록만: 등록부 그대로", r["reg_same"])
 check("기록만: 새 지침 파일 없음", r["files"] == ["a-v1.md", "registry.json"])
 check("기록만: 진화일지에 모드 표시·변이 후보 제안", "기록만 모드" in r["journal"] and "변이 후보: a 계열" in r["journal"])
 check("기록만: 회의 제목 줄 유지 (중복 실행 가드가 읽음)", "주간 진화 회의" in r["journal"])
+r = run_meeting("2000-01-01", approved=False)
+check("동결 끝났어도 승인 없으면: AI 호출 0·등록부 그대로·새 지침 없음", r["calls"] == 0 and r["reg_same"] and r["files"] == ["a-v1.md", "registry.json"])
+check("동결 끝났어도 승인 없으면: 진화일지에 제안만 표시", "기록만 모드" in r["journal"] and "제안만" in r["journal"] and "변이 후보: a 계열" in r["journal"])
 r = run_meeting("2000-01-01")
-check("동결 끝난 뒤: 원래대로 변이 투입 (지침 파일·등록부 반영)", r["calls"] >= 1 and "a-v2.md" in r["files"] and not r["reg_same"])
+check("동결 끝난 뒤 + 승인: 원래대로 변이 투입 (지침 파일·등록부 반영)", r["calls"] >= 1 and "a-v2.md" in r["files"] and not r["reg_same"])
 check("동결 끝난 뒤: 기록만 표시 없음", "기록만 모드" not in r["journal"])
 
 # 주간 요약 리그 줄 (실제 저장소 기록을 읽기만)

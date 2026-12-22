@@ -18,7 +18,9 @@
 
 기록만 모드: 애널리스트 지침 동결 기간(비공개 저장소 ops/level4_paths.txt 의 freeze_path, KST)에는
   승격·퇴출·변이·분열을 진화일지에 '제안'으로만 적고 agents/(지침·등록부)는 쓰지 않는다. AI 호출도 하지 않는다.
-  동결 목록을 못 읽으면 안전 쪽(기록만)으로 둔다. 동결 날짜가 지나면 저절로 원래대로 돈다.
+  동결 목록을 못 읽으면 안전 쪽(기록만)으로 둔다.
+제안만 모드: 동결이 아니어도 비공개 저장소 ops/evolve_apply.txt 에 `apply_until YYYY-MM-DD`(KST) 줄이 없거나 날짜가 지났으면
+  같은 기록만 모드로 돈다. 즉 동결이 끝나도 지침·등록부는 사용자가 승인 파일(4단계 경로)을 올린 회의에서만 바뀐다.
 """
 import json
 import re
@@ -41,6 +43,7 @@ FISSION = Path("prompts/fission.md")
 JOURNAL = Path("reports/진화일지.md")
 ISSUE = Path("reports/issue_body.md")
 LEVEL4 = Path("ops/level4_paths.txt")
+APPLY = Path("ops/evolve_apply.txt")   # 승인 파일: apply_until YYYY-MM-DD (KST) — 그 날짜까지의 회의만 반영
 FROZEN_PROBE = "agents/x-v1.md"     # 이 경로가 동결 목록에 걸리면 애널리스트 지침 동결로 본다
 NAN = float("nan")
 GUARD_N_REG, GUARD_M_REG = 30, 10   # docs/research/진화엔진_기준.md 3절 국면 하나 기준
@@ -189,8 +192,19 @@ def guard_ok(g: dict, aid: str) -> tuple[bool, str]:
     return True, ""
 
 
-def record_only(today_kst: date, path: Path = LEVEL4) -> tuple[bool, str]:
-    """애널리스트 지침 동결 기간이면 (True, 이유). 동결 목록을 못 읽으면 안전 쪽(기록만)."""
+def apply_approved(today_kst: date, path: Path = APPLY) -> bool:
+    """승인 파일에 오늘(KST) 이상인 apply_until 날짜가 있으면 True. 없거나 못 읽거나 깨지면 False(제안만)."""
+    try:
+        ends = [date.fromisoformat(m.group(1))
+                for m in re.finditer(r"^\s*apply_until\s+(\d{4}-\d{2}-\d{2})\s*(?:#.*)?$",
+                                     path.read_text(encoding="utf-8"), re.M)]
+    except Exception:  # noqa: BLE001
+        return False
+    return any(today_kst <= e for e in ends)
+
+
+def record_only(today_kst: date, path: Path = LEVEL4, apply_path: Path = APPLY) -> tuple[bool, str]:
+    """애널리스트 지침 동결 기간이거나 반영 승인이 없으면 (True, 이유). 동결 목록을 못 읽으면 안전 쪽(기록만)."""
     try:
         import pr_level
         rules = pr_level.parse_rules(path.read_text(encoding="utf-8"))
@@ -198,7 +212,11 @@ def record_only(today_kst: date, path: Path = LEVEL4) -> tuple[bool, str]:
     except Exception as e:  # noqa: BLE001
         return True, f"동결 목록을 못 읽음 ({type(e).__name__})"
     live = [u for u in ends if today_kst <= u]
-    return (True, f"애널리스트 지침 동결 {max(live)} (KST)까지") if live else (False, "")
+    if live:
+        return True, f"애널리스트 지침 동결 {max(live)} (KST)까지"
+    if not apply_approved(today_kst, apply_path):
+        return True, "제안만: 반영 승인 파일(ops/evolve_apply.txt)이 없거나 날짜가 지남"
+    return False, ""
 
 
 def main() -> None:
