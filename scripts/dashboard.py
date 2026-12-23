@@ -23,7 +23,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 import dashboard_folders as DF  # noqa: E402
-from home_repo import api_repo  # noqa: E402
+from home_repo import runs_repo  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
 CFG = yaml.safe_load(Path("firm/dashboard.yaml").read_text(encoding="utf-8"))
@@ -252,7 +252,7 @@ def runs() -> dict:
             items, page = [], 1
             while page <= 5:
                 q = urllib.parse.urlencode({"per_page": 100, "page": page, "created": f">={start}"})
-                d = gh_get(f"https://api.github.com/repos/{owner}/{api_repo(repo)}/actions/runs?{q}", token)
+                d = gh_get(f"https://api.github.com/repos/{owner}/{runs_repo(repo)}/actions/runs?{q}", token)
                 batch = d.get("workflow_runs", [])
                 items += batch
                 if len(batch) < 100:
