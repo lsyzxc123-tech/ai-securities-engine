@@ -6,6 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import weekly_guard as W  # noqa: E402
+import json
+import tempfile
+import weekly_watch as WW  # noqa: E402
 
 J = "# 개선일지\n\n최신 기록이 위에 옵니다.\n\n## 2026-11-28 주간 개선 회의\n\n- 결정\n\n## 2026-11-21 주간 개선 회의\n"
 fails = []
@@ -46,6 +49,38 @@ check("주 경계: 월요일(11-30)에 늦게 돈 회의가 있어도 그 주 �
 check("4일째(3일 전 기록)는 건너뜀, 5일째(4일 전 기록)는 실행",
       (W.should_skip(J, "주간 개선 회의", date(2026, 12, 1), "schedule")[0], W.should_skip(J, "주간 개선 회의", date(2026, 12, 2), "schedule")[0]), (True, False))
 check("미래 날짜 기록은 무시 → 실행", W.should_skip(J, "주간 개선 회의", date(2026, 11, 27), "schedule")[0], False)
+
+# ── 주간 회의 감시: 결정 근거가 있는 의도적 정지만 알림에서 뺀다 (weekly_watch.py) ──
+TODAY = date(2027, 1, 1)
+OLD = "## 2026-12-05 주간 개선 회의\n\n## 2026-12-06 주간 진화 회의\n"
+
+
+def root(stops=None, raw=None):
+    d = Path(tempfile.mkdtemp())
+    (d / "reports").mkdir()
+    (d / "reports/개선일지.md").write_text(OLD, encoding="utf-8")
+    (d / "reports/진화일지.md").write_text(OLD, encoding="utf-8")
+    if stops is not None or raw is not None:
+        (d / "ops").mkdir()
+        (d / WW.STOPS_PATH).write_text(raw if raw is not None else json.dumps({"stops": stops}), encoding="utf-8")
+    return d
+
+
+def names(r):
+    return [m.split(":")[0] for m in WW.missing(r, TODAY)]
+
+
+ok = {"workflow": "improve.yml", "decision": "D-20261211-05", "review_by": "2027-01-09"}
+check("목록 없음: 개선 회의 경보 포함", "주간 개선 회의" in names(root()), True)
+check("결정 id 있는 정지 → 개선 회의만 빠짐", "주간 개선 회의" in names(root([ok])), False)
+check("진화 회의는 영향 없음", "주간 진화 회의" in names(root([ok])), True)
+check("결정 id 없음 → 경보", "주간 개선 회의" in names(root([{"workflow": "improve.yml"}])), True)
+check("결정 id 모양 틀림 → 경보", "주간 개선 회의" in names(root([{**ok, "decision": "아무거나"}])), True)
+check("확인 기한 지남 → 다시 경보", "주간 개선 회의" in names(root([{**ok, "review_by": "2026-12-31"}])), True)
+check("기한 형식 틀림 → 경보", "주간 개선 회의" in names(root([{**ok, "review_by": "내일"}])), True)
+check("파일이 깨짐 → 경보", "주간 개선 회의" in names(root(raw="{깨짐")), True)
+check("최상위 형식 틀림 → 경보", "주간 개선 회의" in names(root(raw="[]")), True)
+check("엉뚱한 워크플로 이름 → 경보", "주간 개선 회의" in names(root([{**ok, "workflow": "evolve.yml"}])), True)
 
 print("\n모두 통과" if not fails else f"\n실패 {len(fails)}건: {fails}")
 sys.exit(1 if fails else 0)
