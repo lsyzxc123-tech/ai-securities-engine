@@ -10,6 +10,7 @@
   - 일지가 없거나 읽지 못해도 알림 (조용히 지나가지 않게)
 알림만 한다. 실행·머지·장부는 건드리지 않는다.
 """
+import json
 import re
 import sys
 from datetime import date, datetime, timezone
@@ -20,6 +21,34 @@ MEETINGS = [
     ("reports/진화일지.md", "주간 진화 회의", "일요일 21:00 KST", "evolve.yml"),
     ("reports/개선일지.md", "주간 개선 회의", "토요일 11:00 KST", "improve.yml"),
 ]
+
+
+STOPS_PATH = "ops/intentional_stops.json"   # 비공개 저장소: 결정 원장에 근거가 있는 의도적 정지 목록 (아래 intentional_stops)
+DECISION_RE = re.compile(r"^D-\d{8}-\d{2}$")
+
+
+def intentional_stops(root: Path, today: date) -> dict[str, str]:
+    """{워크플로 파일: 결정 id} — 결정 원장 id 가 있고 확인 기한(review_by)이 안 지난 의도적 정지만.
+    파일이 없거나 못 읽거나 형식이 틀리면 빈 목록 = 지금처럼 경보를 낸다 (조용히 지나가지 않게)."""
+    try:
+        data = json.loads((root / STOPS_PATH).read_text(encoding="utf-8"))
+        items = data["stops"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    out: dict[str, str] = {}
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        wf, dec, by = it.get("workflow"), it.get("decision"), it.get("review_by")
+        if not isinstance(wf, str) or not isinstance(dec, str) or not DECISION_RE.match(dec):
+            continue
+        try:
+            if by is not None and today > date.fromisoformat(str(by)):
+                continue                         # 확인 기한이 지났으면 다시 알린다
+        except ValueError:
+            continue
+        out[wf] = dec
+    return out
 
 
 def last_meeting(journal: str, title: str, today: date) -> date | None:
@@ -38,7 +67,11 @@ def last_meeting(journal: str, title: str, today: date) -> date | None:
 def missing(root: Path, today: date) -> list[str]:
     """빠진 회의 설명 목록 (없으면 빈 목록)."""
     out = []
+    stops = intentional_stops(root, today)
     for rel, title, when, wf in MEETINGS:
+        if wf in stops:
+            print(f"{title}: 의도적 정지({stops[wf]}) — 알림 건너뜀 · {wf}")
+            continue
         try:
             text = (root / rel).read_text(encoding="utf-8")
         except OSError:
