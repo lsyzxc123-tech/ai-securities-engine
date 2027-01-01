@@ -20,7 +20,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 import notify as N  # noqa: E402
-from home_repo import api_repo, state_repository, state_token  # noqa: E402
+from home_repo import api_repo, runs_repo, state_repository, state_token  # noqa: E402
 
 ET = ZoneInfo("America/New_York")
 ACCOUNT = 100000.0
@@ -229,7 +229,7 @@ def failed_runs(since_utc: datetime) -> tuple[list[str], list[str], list[str], l
             continue
         try:
             q = urllib.parse.urlencode({"per_page": 100, "created": f">={since_utc:%Y-%m-%dT%H:%M:%SZ}"})
-            runs = gh_get(f"https://api.github.com/repos/{owner}/{api_repo(repo)}/actions/runs?{q}", token).get("workflow_runs", [])
+            runs = gh_get(f"https://api.github.com/repos/{owner}/{runs_repo(repo)}/actions/runs?{q}", token).get("workflow_runs", [])
         except Exception:
             unknown.append(repo)
             continue
