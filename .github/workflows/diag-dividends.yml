@@ -49,7 +49,7 @@ jobs:
           python-version: "3.12"
 
       - name: 라이브러리 설치
-        run: pip install pandas pyyaml yfinance
+        run: pip install -r .engine/requirements.txt
 
       - name: 배당락·소급 손절 점검
         env:

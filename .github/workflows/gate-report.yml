@@ -57,7 +57,7 @@ jobs:
           python-version: "3.12"
 
       - name: 라이브러리 설치
-        run: pip install pandas pyyaml yfinance
+        run: pip install -r .engine/requirements.txt
 
       - name: chart-ai 가져오기 (읽기 전용, 비용 기록)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4

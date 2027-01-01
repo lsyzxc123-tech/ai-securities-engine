@@ -59,7 +59,7 @@ jobs:
 
       - name: 라이브러리 설치 (비용 계산용)
         if: always()
-        run: pip install pandas pyyaml
+        run: pip install -r .engine/requirements.txt
 
       - name: earnings-ai 가져오기 (비용 기록 읽기)
         if: always()
